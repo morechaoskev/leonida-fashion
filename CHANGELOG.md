@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.5.1
+
+- **Jason and Lucia always keep underwear on.** Taking off a top or pants, or putting on a dress, no longer
+  leaves them bare. Underwear or swimwear you pick yourself takes the place of the default.
+
 ## v0.5.0
 
 - **A new look.** Chrome, hot pink and dark glass in the style of the 2000s: every row has a picture, tabs

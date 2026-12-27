@@ -150,6 +150,16 @@ pub struct Made {
     pub kinds: Vec<(Spot, usize)>,
 }
 
+/// The underwear that stays on: the game's own "Black" bikini top and briefs, which need no NPC set.
+pub const LUCIA_BRA: u32 = 0x76D331DC;
+pub const LUCIA_BRIEFS: u32 = 0xAFEAD15F;
+pub const JASON_BRIEFS: u32 = 0xB01FDA7C;
+
+/// Whether it is one of those. It is often hidden under other clothes, so it isn't expected to show.
+pub const fn is_default_underwear(hash: u32) -> bool {
+    matches!(hash, LUCIA_BRA | LUCIA_BRIEFS | JASON_BRIEFS)
+}
+
 pub struct Piece {
     pub hash: u32,
     /// Its name; all pieces of a row share one.
@@ -1154,6 +1164,22 @@ impl Wardrobe {
         [Area::Torso, Area::Legs].iter().any(|a| self.covers(worn, *a) && !self.covers(items, *a))
             || feet(worn) && !feet(items)
             || self.strips(worn, items)
+    }
+
+    /// `items` with plain black underwear wherever Jason or Lucia would be left without any, so that
+    /// taking something off never leaves them naked. Underwear or swimwear they chose stays instead.
+    pub fn with_underwear(&self, mut items: Vec<Item>, female: bool) -> Vec<Item> {
+        let has = |of: &[Item], slot| of.iter().any(|i| self.find(i.hash).and_then(Piece::slot).is_some_and(|s| s == slot || s == Slot::Swim));
+        let defaults: &[(u32, Slot)] = match female {
+            true => &[(LUCIA_BRA, Slot::Bra), (LUCIA_BRIEFS, Slot::Undies)],
+            false => &[(JASON_BRIEFS, Slot::Undies)],
+        };
+        for (hash, slot) in defaults {
+            if let Some(p) = self.find(*hash).filter(|_| !has(&items, *slot)) {
+                items.push(Item { hash: p.hash, variant: p.variants[0] });
+            }
+        }
+        items
     }
 
     /// Whether the last piece of clothing is gone. The game then puts clothes of its own on.

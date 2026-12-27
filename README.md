@@ -11,6 +11,9 @@ jewelry and hats, browse by brand, or turn into anyone in the game. It is one fi
 
 ![The menu](docs/images/menu.jpg)
 
+Jason and Lucia always keep underwear on, so taking clothes off or changing into a dress never leaves them
+bare. Underwear or swimwear you pick takes the place of the default.
+
 ## Install
 
 1. Close the game and open the folder your mods load from:

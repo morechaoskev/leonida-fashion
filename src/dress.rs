@@ -33,7 +33,7 @@ use crate::palettes;
 use crate::rules::{self, Rules};
 use crate::sets::{self, Ticket};
 use crate::shelves::Slot;
-use crate::wardrobe::{Change, Piece, Wardrobe};
+use crate::wardrobe::{Change, Piece, Wardrobe, is_default_underwear};
 
 /// The main characters; anyone else has to pass [`catalog::is_adult`].
 pub const LEADS: [u64; 2] = [0xFBF1_DAE4_1545_B75D, 0x6B13_B6B4_3F95_9856];
@@ -284,6 +284,11 @@ fn is_lead(g: &Game<'_>) -> bool {
     g.player().and_then(|p| p.model()).is_ok_and(|m| LEADS.contains(&m.hash()))
 }
 
+/// Whether the model is Lucia's; `None` if it is neither hers nor Jason's.
+fn female_lead(model: Model) -> Option<bool> {
+    LEADS.iter().position(|l| *l == model.hash()).map(|i| i == 1)
+}
+
 /// The player's handle and model, if the mod may dress them.
 fn subject(g: &Game<'_>) -> Result<(ScriptHandle, Model)> {
     let me = g.player()?;
@@ -360,6 +365,9 @@ fn in_their_styles(items: Vec<Item>, on: &[Item]) -> Vec<Item> {
 
 /// The clothes the character would look bare without, if the game didn't draw them.
 fn must_show(w: &Wardrobe, hash: u32) -> bool {
+    if is_default_underwear(hash) {
+        return false;
+    }
     let slot = w.find(hash).filter(|p| !p.body).and_then(|p| p.slot());
     slot.is_some_and(|s| s.layer().is_some() || s.is_whole_body() || s == Slot::Feet)
 }
@@ -436,8 +444,16 @@ impl Dresser {
 
     /// Takes pieces off.
     pub fn take_off(&self, g: &Game<'_>, hashes: &[u32]) -> Answer {
-        self.change(g, For::Good, |s, worn, _| {
-            let items = s.wardrobe.without(worn, hashes).ok_or("one piece of clothing has to stay on")?;
+        self.change(g, For::Good, |s, worn, model| {
+            let items = match female_lead(model) {
+                // Their underwear stays, so everything else may come off.
+                Some(female) => {
+                    let rest = worn.iter().copied().filter(|i| !hashes.contains(&i.hash)).collect();
+                    Some(s.wardrobe.with_underwear(rest, female)).filter(|i| !i.is_empty())
+                }
+                None => s.wardrobe.without(worn, hashes),
+            };
+            let items = items.ok_or("one piece of clothing has to stay on")?;
             Ok((items, "Taking it off".to_string()))
         })
     }
@@ -930,7 +946,7 @@ impl Dresser {
                     x.log_rivals(&fast::drawn(&p));
                 }
                 // However often it was sent.
-                let missing = if x.was_on || x.job.is_none() { None } else { never_came(&on, &x.items, &x.earlier, |h| w.adds_up(h)) };
+                let missing = if x.was_on || x.job.is_none() { None } else { never_came(&on, &x.items, &x.earlier, |h| w.adds_up(h) && !is_default_underwear(h)) };
                 missing.is_some_and(|item| self.settle(s, g, item, None))
             }
         }
@@ -1049,7 +1065,10 @@ impl Dresser {
         if !is_whole && is_for != For::Kept {
             return Err(CHANGING.to_string());
         }
-        let (items, what) = edit(&s, &real, model)?;
+        let (mut items, what) = edit(&s, &real, model)?;
+        if let Some(female) = female_lead(model) {
+            items = s.wardrobe.with_underwear(items, female);
+        }
         let items = in_their_styles(items, &real);
         self.part(&mut s, g, who);
         if is_whole {
@@ -1450,6 +1469,11 @@ impl State {
                 return Err(TOO_MUCH.to_string());
             }
         }
+        // Also while something is only tried on.
+        let items = match female_lead(model) {
+            Some(female) => w.with_underwear(items, female),
+            None => items,
+        };
         Ok((items, what))
     }
 
