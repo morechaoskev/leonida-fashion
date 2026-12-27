@@ -1,0 +1,113 @@
+# Changelog
+
+## v0.5.0
+
+- **A new look.** Chrome, hot pink and dark glass in the style of the 2000s: every row has a picture, tabs
+  and buttons shine, and the card shows the colors of a piece as dots.
+- **Brands.** A section of its own for 90 brands of the game, each with a picture and lettering drawn for
+  this mod. A brand has a page for each kind of thing it makes. 31 of them say which real brand players and
+  the press see in them, like Nike for Eris, and the search finds them by both names. Vice City, teams,
+  street artists, cars and food have pages there too.
+- **Far fewer rows.** Clothes with the same shape are one row now, with each color once, also those that
+  only NPCs wear. The game has some plain hats and shirts hundreds of times. About 7,500 rows are left of
+  about 28,000 for each of the two; the others are still found by their hash.
+- **The wardrobe follows who you play** in more places: what is cut for women no longer shows for Jason
+  because one color of it was marked for everyone, and the other way around.
+- **The camera follows your character** from the first time you open the menu. In v0.4.1 it could stay where
+  it was until you switched to the other one.
+- **Typing in the search no longer moves the menu.** W, A, S and D also counted as a step, so a search like
+  "dress" could jump to another section and lose its first letter.
+- The hash files have one more column: the brand.
+
+## v0.4.1
+
+- **Nothing is needed from VIper.** Settings, saved looks and logs are always in the mod's own folder,
+  `%LOCALAPPDATA%\WardrobeFashion`. What you saved while VIper started the mod is copied there once.
+- **The mod finds the game that runs.** While another tool looks something up in the game's file, that
+  file can be in memory twice. The mod now waits for the one that runs.
+
+## v0.4.0
+
+- **One file, no other mod needed.** Drop `WardrobeFashion.asi` into VODKA's `mods` folder or VISE's
+  `plugins` folder and start the game. It works next to VIper too, and if VIper has an older copy of this
+  mod, the newer one runs. Looks and settings from there are kept.
+- **Layers really stay on.** The game has a list of which kinds of clothes replace each other, and left
+  out the first chain when a second one came, or the T-shirt under a hoodie. While your clothes change,
+  the mod now takes out of that list what is in the way, and then puts it back.
+- **All jewelry adds up.** Watches, pendants and grills stay on together with what you already wear, like
+  chains, rings and bracelets do. A second watch sits on the same wrist as the first for now.
+- **Many layers no longer crash the game.** The game has room for only so much that clothes move with,
+  and doesn't look whether it fits: about seven tops were too many. The mod looks, and makes the room.
+- **Pieces show in the style they have.** Some were put on in a style that belongs to another piece, and
+  then the game showed nothing.
+- **More layers at once.** The mod counts what your clothes really need before it puts them on. Before,
+  it guessed, and refused a jacket over a T-shirt, a hoodie and five chains.
+- **The menu no longer slows the game down.** It asked the game for all your clothes on every frame,
+  which took 15 to 20 thousandths of a second. Now it takes less than one.
+- **The menu answers sooner.** On some PCs it noticed keys only 3 or 4 times a second.
+- **The camera moves on every frame.** The place in the game's code that v0.3.0 used is hardly ever
+  called, so its camera fell back to small steps. It is another place now, one the game goes through for
+  every picture.
+- The menu's camera is meant to stay when nobody touches anything for a while and the game goes to its idle
+  view. That was not tried in the game yet.
+- Messages show in the menu while it is open, for 8 seconds.
+- The menu fits the screen at every size of the window.
+- `WardrobeFashion.toml` next to the file changes the key. Without it, the key is F3.
+- The message after saving the hash files says which folder they are in.
+
+## v0.3.0
+
+- **Sorted like the game's own wardrobe.** Each kind of clothing has pages by type: shoes are high tops,
+  low tops, runners, slides and so on; T-shirts are plain, graphic, brands, jerseys and more. Jason's and
+  Lucia's clothes have their real names and colors.
+- **One row per design.** Left and Right go through its colors and styles. Longer lists have a "Color"
+  row that shows only what there is in black, red, gold and so on.
+- **Jason's and Lucia's clothes first.** What only NPCs wear is on a page called "From NPCs" at the end
+  of each kind. Clothes made for very heavy people are hidden, because they stand off everyone else; the
+  new setting "Show clothes of" brings them back for body mods, or leaves only Jason's and Lucia's.
+  Clothes made for children are gone.
+- **Layers that stay on.** The game's outfits hold one piece of each kind, so a second chain or a hoodie
+  over a T-shirt could push the first one out. The mod now puts on the outfit first and adds the rest
+  one by one. If the game doesn't keep two pieces together, the menu says which.
+- **A camera as smooth as your frame rate.** It moves on every frame the game draws. Before, it could
+  fall back to about 30 steps a second, even with the smooth camera on.
+- Clothing sets of NPCs load and unload one at a time instead of all at once, which is easier on the
+  game.
+- "Be Jason again" (or Lucia) keeps the old character's clothes until the new body is there.
+- The search also finds real names ("canvas high tops") and lists Jason's and Lucia's pieces first.
+  "Chain" finds necklaces before shirts with chains on them.
+- The hash files have two more columns: the color, and who wears it.
+
+## v0.2.0
+
+- **A screen of its own.** Four sections (Wardrobe, Characters, Skin & body, Settings) with icons, and
+  a card that says what the highlighted piece is, which style it has and what it does to your outfit.
+  VIper's menu is the fallback.
+- **Try-on while you scroll.** The highlighted piece shows on your character right away, colors and
+  styles too (Left and Right). Nothing is changed until you press Enter. What you wear stays on until
+  the next piece has loaded, and pieces with nothing to show are undone.
+- **A camera** that goes to the part of the body you are choosing for. Turn, raise and zoom it with the
+  keyboard or the right stick, see the other side, or go through ten views with Tab.
+- **Layers.** T-shirts under shirts, hoodies and jackets; several chains, rings, bracelets, piercings
+  and tattoos at once. The card says when pieces will or may clip. "Stack everything" takes nothing
+  off, "One per spot" works like the game's own wardrobe.
+- **Characters.** Turn into 2,432 people and 261 animals of the game, with their own face, skin,
+  tattoos and outfits, and back.
+- **It lasts.** The character and the clothes come back after loading, dying, switching between Jason
+  and Lucia, and starting the game again. "Repair my look now" is for when something is missing.
+- Skin tones, "Keep what I wear now", "Forget what is kept", and settings for all of this.
+- Delete takes the highlighted piece off. Enter on a worn piece takes it off as well.
+
+## v0.1.0
+
+- A menu on F3 (rebindable) with every clothing item, hairstyle, tattoo, piece of jewelry, hat, pair
+  of glasses, mask, pair of shoes and makeup in the game, in 20 categories with pages for each kind
+  and style.
+- Search everything, or one category, by color, style, everyday word ("heels", "sweater") or hash.
+- Enter puts a piece on, whether it belongs to a main character or only to NPCs. Pieces with several
+  styles have a page to choose one. "Wearing now" lists what is on and takes it off.
+- The game's complete outfits.
+- "Only what fits my character" hides what is made for the other body.
+- "Put everything back" returns to what you wore before the first change.
+- "Grab hashes & save files" writes all hashes with their names and categories to text files, one per
+  category. The mod also does this once on its first start.

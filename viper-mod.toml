@@ -1,0 +1,7 @@
+# What the VIper marketplace needs to know about this mod. The version is the one in Cargo.toml.
+id = "wardrobe-fashion"
+dll = "viper_wardrobe_fashion.dll"
+name = "Wardrobe Fashion"
+description = "Every clothing item, hairstyle, tattoo, piece of jewelry, hat, pair of glasses, mask, pair of shoes and makeup in the game, sorted like the game's own wardrobe in an F3 menu with a screen of its own (rebindable in Key Bindings): Jason's and Lucia's clothes first and by type, like high tops and low tops, with the colors of each design behind Left and Right. What NPCs wear has pages of its own. Pieces show on your character while you scroll, and a smooth camera shows that part of the body. Layer hoodies over T-shirts and wear several chains, rings and tattoos at once. Turn into any grown-up person or animal of the game. Your character and clothes come back after loading. Search by color, style, everyday word or hash. Saves every hash with its name and category as text files, one per category."
+license = "GPL-3.0-or-later"
+abi = 2

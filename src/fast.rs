@@ -1,0 +1,255 @@
+//! Dressing in separate steps, so that clothes can be streamed in before they are needed.
+//!
+//! VIper's own `Outfit::apply` streams and dresses in one go, and answers only once the ped wears
+//! exactly the outfit, which some pieces never do.
+//!
+//! From KucaMeow's Appearance Menu (GPL-3.0-or-later,
+//! https://github.com/viper-mods/mod-appearance-menu).
+
+use alloc::vec::Vec;
+
+use viper::appearance::{Item, Outfit};
+use viper::outfit_drawables::{resolve_slot, Mem};
+use viper::{Error, Game, Ped, Result, ScriptHandle};
+use viper_rt::command::{self as raw, Args};
+use viper_rt::engine;
+use viper_rt::layout::game as cmd;
+use viper_rt::link::game_addr;
+
+use crate::catalog;
+
+/// An outfit the game is streaming in, or has.
+#[derive(Clone)]
+pub struct Ready {
+    /// What the game took of what was asked for.
+    pub items: Vec<Item>,
+    pub outfit: Outfit,
+}
+
+/// `bool (u32 table, u32 piece, u32 style)`: whether a piece has a style.
+const HAS_STYLE: (u32, [u8; 16]) =
+    (0x03E4_7940, [0x56, 0x53, 0x48, 0x83, 0xec, 0x28, 0x44, 0x89, 0xc6, 0x89, 0xcb, 0xe8, 0x60, 0xe6, 0x21, 0xfc]);
+/// `Tag* (u32 piece, u32 style, u32 table)`: what a style needs to be allowed, if anything.
+const NEEDS: (u32, [u8; 16]) =
+    (0x03E4_9960, [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x89, 0xd6, 0x89, 0xca, 0x44, 0x89, 0xc3, 0x44, 0x89]);
+const NEEDED_ID: usize = 8;
+/// `(u64 id)`: puts an id on the game's list of what is allowed, once. Adding a piece checks the
+/// list, and so does loading an outfit.
+const ALLOW: (u32, [u8; 16]) =
+    (0x0277_6A40, [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x05, 0x8e, 0x2a]);
+/// The outfits' lock (recursive), and how to take it and let go of it.
+const ENTER: (u32, [u8; 16]) =
+    (0x0000_4B40, [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28, 0x8b, 0x69, 0x1c, 0x48]);
+const LEAVE: (u32, [u8; 16]) =
+    (0x04D9_DAB0, [0x48, 0x8b, 0x01, 0xff, 0x49, 0x10, 0x75, 0x2a, 0x49, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff]);
+
+fn supported() -> bool {
+    [HAS_STYLE, NEEDS, ALLOW, ENTER, LEAVE].iter().all(|(rva, want)| catalog::code_is(*rva, want))
+}
+
+fn has_style(i: Item) -> bool {
+    // SAFETY: the function's first bytes were checked; it only looks in the piece table.
+    let f: extern "C" fn(u32, u32, u32) -> bool = unsafe { core::mem::transmute(game_addr(HAS_STYLE.0)) };
+    f(0, i.hash, i.variant)
+}
+
+/// Allows a style the game keeps out unless the story needs it.
+fn allow(i: Item) {
+    // SAFETY: the first bytes of all four functions were checked; this runs in the hook, under the
+    // lock the game itself holds when it changes the list.
+    unsafe {
+        let needs: extern "C" fn(u32, u32, u32) -> usize = core::mem::transmute(game_addr(NEEDS.0));
+        let allow: extern "C" fn(u64) = core::mem::transmute(game_addr(ALLOW.0));
+        let enter: extern "C" fn(usize) = core::mem::transmute(game_addr(ENTER.0));
+        let leave: extern "C" fn(usize) = core::mem::transmute(game_addr(LEAVE.0));
+        let lock = game_addr(cmd::OUTFIT_LOCK);
+        enter(lock);
+        let tag = needs(i.hash, i.variant, 0);
+        let id = if tag == 0 { 0 } else { (tag as *const u8).add(NEEDED_ID).cast::<u64>().read_unaligned() };
+        if id != 0 {
+            allow(id);
+        }
+        leave(lock);
+    }
+}
+
+/// Allows all the styles of these pieces.
+pub fn allow_all(want: &[Item]) {
+    if supported() {
+        for &i in want.iter().filter(|&&i| has_style(i)) {
+            allow(i);
+        }
+    }
+}
+
+/// Starts streaming an outfit.
+pub fn prepare(g: &Game<'_>, want: &[Item]) -> Result<Ready> {
+    allow_all(want);
+    let outfit = Outfit::new(g)?;
+    let items: Vec<Item> = want.iter().copied().filter(|&i| outfit.add(g, i).is_ok()).collect();
+    for i in want.iter().filter(|i| !items.contains(i)) {
+        viper::log!("refused piece {:08X} style {:08X}", i.hash, i.variant);
+    }
+    // SAFETY: inside VIper's hook, where actions and timers run; a handle of our own.
+    if items.is_empty() || !unsafe { engine::outfit_request(outfit.handle()) } {
+        outfit.release(g);
+        return Err(Error::Refused("the game won't load these clothes"));
+    }
+    Ok(Ready { items, outfit })
+}
+
+/// `(u32 id) -> the look of a ped`, by the id the ped has for it.
+const LOOK_OF: (u32, [u8; 12]) = (0x00FE_83B0, [0x89, 0xc8, 0x25, 0x00, 0x00, 0x3e, 0x00, 0x3d, 0x00, 0x00, 0x06, 0x00]);
+const PED_LOOK: usize = 0x9C;
+
+/// Whether all that somebody has on can be told, also two pieces of one kind.
+pub fn sees_all() -> bool {
+    catalog::code_is(LOOK_OF.0, &LOOK_OF.1)
+}
+
+/// Every piece a ped has on, each with its style if that can be told.
+fn look(ped: &Ped<'_>) -> Option<Vec<(u32, Option<u32>)>> {
+    let id = catalog::number(ped.entity().address() + PED_LOOK).filter(|id| *id != 0 && sees_all())? as u32;
+    // SAFETY: the function's first bytes were checked; it only looks the id up.
+    let f: extern "C" fn(u32) -> usize = unsafe { core::mem::transmute(game_addr(LOOK_OF.0)) };
+    catalog::all_on(f(id))
+}
+
+/// Everything a ped has on, and the pieces the game draws on it, for [`crate::dress::watch`].
+#[cfg(feature = "watch")]
+pub fn seen(ped: &Ped<'_>) -> (Vec<u32>, Vec<u32>) {
+    let mut lists = (look(ped).unwrap_or_default().into_iter().map(|p| p.0).collect::<Vec<u32>>(), drawn(ped));
+    lists.0.sort_unstable();
+    lists.1.sort_unstable();
+    lists
+}
+
+/// For tests: every piece a ped has on with its style, if that can be told.
+#[cfg(feature = "watch")]
+pub fn styles_on(ped: &Ped<'_>) -> Vec<(u32, u32)> {
+    look(ped).unwrap_or_default().into_iter().filter_map(|(hash, style)| Some((hash, style?))).collect()
+}
+
+/// What the ped wears; nothing if that can't be told right now. The game itself only names one piece
+/// of each kind. Another one counts if it is one of `known`, the ones it is most likely to be first.
+pub fn on<'a>(g: &Game<'_>, ped: &Ped<'_>, known: impl Iterator<Item = &'a Item> + Clone) -> Result<Vec<Item>> {
+    let now = Outfit::of(g, ped)?;
+    let mut items = now.items(g);
+    now.release(g);
+    for (hash, style) in look(ped).unwrap_or_default() {
+        if !items.iter().any(|i| i.hash == hash) {
+            items.extend(known.clone().find(|i| i.hash == hash && style.is_none_or(|s| s == i.variant)));
+        }
+    }
+    Ok(items)
+}
+
+/// Writes to the log what is worn differently from what was asked for.
+pub fn log_difference(worn: &[Item], want: &[Item]) {
+    for i in want.iter().filter(|i| !worn.contains(i)) {
+        viper::log!("not worn yet: {:08X} style {:08X}", i.hash, i.variant);
+    }
+    for i in worn.iter().filter(|i| !want.contains(i)) {
+        viper::log!("still worn: {:08X} style {:08X}", i.hash, i.variant);
+    }
+}
+
+/// What the game knows the loaded outfit by.
+pub fn request_id(o: Outfit) -> [u64; 2] {
+    let mut a = Args::new();
+    a.u32(o.handle());
+    // SAFETY: (u32 outfit) -> 12-byte request id in two slots.
+    let r = unsafe { raw::call(&cmd::OUTFIT_REQUEST_ID, &a, 2) };
+    [r.0[0], r.0[1] & 0xFFFF_FFFF]
+}
+
+pub fn is_loaded(o: Outfit) -> bool {
+    let id = request_id(o);
+    let mut a = Args::new();
+    a.u64(id[0]).u64(id[1]);
+    // SAFETY: (12-byte request id in two slots) -> bool.
+    unsafe { raw::call(&cmd::OUTFIT_REQUEST_IS_LOADED, &a, 1) }.bool()
+}
+
+/// Dresses the ped in a loaded outfit; it changes over the next frames.
+pub fn apply(o: Outfit, ped: ScriptHandle) -> bool {
+    let id = request_id(o);
+    let mut a = Args::new();
+    a.handle(ped).u64(id[0]).u64(id[1]).bool(false);
+    // SAFETY: (Handle ped, 12-byte request id in two slots, bool) -> bool.
+    unsafe { raw::call(&cmd::PED_APPLY_OUTFIT_REQUEST, &a, 1) }.bool()
+}
+
+/// `(ped) -> its skeleton`.
+const SKELETON: (u32, [u8; 12]) = (0x04E2_58A0, [0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0xe8, 0x43, 0x00, 0x00]);
+const BONES: usize = 0x1D4;
+
+/// The skeleton of the player's character.
+pub fn skeleton() -> Option<usize> {
+    if !catalog::code_is(SKELETON.0, &SKELETON.1) {
+        return None;
+    }
+    let ped = Some(engine::local_ped()).filter(|p| *p != 0)?;
+    // SAFETY: the function's first bytes were checked; it takes a live ped, which the player's is.
+    let skeleton = unsafe {
+        let f: extern "C" fn(usize) -> usize = core::mem::transmute(game_addr(SKELETON.0));
+        f(ped)
+    };
+    bones_of(skeleton).map(|_| skeleton)
+}
+
+fn bones_of(skeleton: usize) -> Option<i32> {
+    catalog::number(skeleton + BONES).filter(|n| skeleton != 0 && (1..=4096).contains(n))
+}
+
+/// How many bones the player's character has with all they wear.
+pub fn bones() -> Option<i32> {
+    skeleton().and_then(bones_of)
+}
+
+/// What the game puts together to draw somebody, by VIper's names. VIper reads this too, but asks
+/// Windows about every address first, which takes longer than a frame.
+mod drawing {
+    use viper_rt::layout::game::{native_mesh as nm, ped_outfit as po, ENTITY_DRAWABLE};
+
+    pub const HANDLER: usize = ENTITY_DRAWABLE;
+    /// The one that is being drawn, then the next one.
+    pub const SETS: [usize; 2] = [nm::DH_RENDER_DATA_RENDER, nm::DH_RENDER_DATA_MAIN];
+    pub const COUNT: usize = nm::RD_COMP_COUNT;
+    pub const MOST: usize = 64;
+    pub const PIECES: usize = nm::RD_COMP_RECORDS;
+    pub const PIECE_SIZE: usize = po::RDREC_SIZE;
+    pub const PIECE_HASH: usize = po::RDREC_ITEM_HASH;
+    pub const SLOTS: [usize; 3] = [po::RDREC_OBJ_HD, po::RDREC_OBJ_MID, po::RDREC_OBJ_LOW];
+    pub const SHAPES: usize = nm::RD_COMP_ENTRIES;
+    pub const SHAPE_SIZE: usize = nm::COMP_ENTRY_STRIDE;
+    pub const SHAPE: [usize; 3] = [nm::COMP_DRW_LOW, nm::COMP_DRW_MID, nm::COMP_DRW_HD];
+}
+
+/// The pieces the game draws on the ped now. A piece it wears but can't draw is not in here.
+pub fn drawn(ped: &Ped<'_>) -> Vec<u32> {
+    if !ped.entity().is_alive() {
+        return Vec::new();
+    }
+    let m = catalog::Reader::default();
+    pieces_drawn(&m, ped.entity().address(), game_addr(cmd::DWD_STORE)).unwrap_or_default()
+}
+
+fn pieces_drawn<M: Mem>(m: &M, ped: usize, store: usize) -> Option<Vec<u32>> {
+    let handler = m.ptr(ped + drawing::HANDLER)?;
+    let set = drawing::SETS.iter().find_map(|o| m.ptr(handler + o))?;
+    let n = (m.u32(set + drawing::COUNT)? as usize).min(drawing::MOST);
+    let (pieces, shapes) = (m.ptr(set + drawing::PIECES)?, m.ptr(set + drawing::SHAPES)?);
+    let is_drawn = |i: &usize| {
+        let (piece, shape) = (pieces + drawing::PIECE_SIZE * i, shapes + drawing::SHAPE_SIZE * i);
+        drawing::SHAPE.iter().any(|o| m.ptr(shape + o).is_some())
+            || drawing::SLOTS.iter().any(|o| m.u32(piece + o).is_some_and(|slot| resolve_slot(m, store, slot).drawable != 0))
+    };
+    let hash = |i| m.u32(pieces + drawing::PIECE_SIZE * i + drawing::PIECE_HASH).filter(|h| *h != 0);
+    Some((0..n).filter(is_drawn).filter_map(hash).collect())
+}
+
+/// Whether two lists have the same pieces.
+pub fn same(a: &[Item], b: &[Item]) -> bool {
+    a.len() == b.len() && a.iter().all(|i| b.contains(i))
+}

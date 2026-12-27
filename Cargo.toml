@@ -1,0 +1,45 @@
+[package]
+# The package name is also the mod's folder (mods\<name>\) and its log name.
+name = "viper-wardrobe-fashion"
+description = "Wardrobe Fashion: every clothing item, hairstyle, tattoo, piece of jewelry and hat in the game, sorted into categories in an F3 menu, tried on while you scroll. Turns you into anyone in the game, and keeps your look."
+version = "0.5.0"
+authors = ["morechaoskev"]
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[lib]
+# The DLL is <name>.dll; viper-mod.toml's `dll` must match.
+name = "viper_wardrobe_fashion"
+crate-type = ["cdylib"]
+
+[dependencies]
+# The VIper framework, pinned by commit. To move to a newer VIper, change every rev and run
+# `cargo update -p viper`.
+viper = { git = "https://github.com/viper-community/viper", rev = "4e6f1473ef2384a24f3f5149c839bb2c933d2428" }
+viper-rt = { git = "https://github.com/viper-community/viper", rev = "4e6f1473ef2384a24f3f5149c839bb2c933d2428" }
+# VIper's own index of the pieces only NPCs wear, and which clothing set each one comes with.
+viper-npc-index = { git = "https://github.com/viper-community/viper", rev = "4e6f1473ef2384a24f3f5149c839bb2c933d2428" }
+# How VIper finds and hooks the running game, for the file that does that itself.
+viper-loader = { git = "https://github.com/viper-community/viper", rev = "4e6f1473ef2384a24f3f5149c839bb2c933d2428", optional = true }
+
+[features]
+# WardrobeFashion.asi, one file that runs without VIper (`src/standalone.rs`). Build it with build-asi.sh.
+asi = ["dep:viper-loader"]
+# For finding out what the game does: the log says whenever something the player wears goes on or comes off.
+watch = []
+# The same with the tests of `src/lab.rs` for somebody who plays, not for a game started for them.
+live = ["watch"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+strip = true
