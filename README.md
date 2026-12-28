@@ -10,10 +10,16 @@ browse by brand, or turn into anyone in the game. It is one file and needs no ot
 [Mod page](https://gta6-mods.fr/en/wardrobe-fashion/) · [Full guide](docs/GUIDE.md) ·
 [What's new](CHANGELOG.md) · [Building from source](docs/BUILDING.md)
 
-![The menu](docs/images/menu.jpg)
+| | |
+|---|---|
+| ![90 brands](docs/images/2-brands.jpg) | ![Search](docs/images/3-cross-patch-jeans.jpg) |
+| ![Tattoos of anyone](docs/images/4-tattoos.jpg) | ![Body shape](docs/images/5-body-shape.jpg) |
+| ![Your look stays](docs/images/6-your-look-stays.jpg) | ![Layers](docs/images/7-caps-and-chains.jpg) |
 
 - **Outfits.** Save all you have on and put it on again with one press.
-- **Your look stays.** Clothes, hair, beards and chains come back after loading, and when the game drops one.
+- **Your look stays.** Clothes, hair, beards and chains come back after loading, rides, missions and cutscenes.
+- **90 brands.** Each has its own page, and the search knows the real brand players see in it, like Nike for Eris.
+- **Turn into anyone.** 2,432 people and 261 animals, until you change back.
 - **Body shape.** Sliders for weight, muscle and each part of the body.
 - **Tattoos of anyone.** All of one character's tattoos, or only some.
 - **Layers.** Several chains at once, or a T-shirt under a hoodie under a jacket.
