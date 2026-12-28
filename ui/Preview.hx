@@ -10,6 +10,7 @@ class Preview {
 			case "brands": brands(m);
 			case "list": list(m);
 			case "settings": settings(m);
+			case "body": body(m);
 			default: home(m);
 		}
 	}
@@ -33,6 +34,13 @@ class Preview {
 		m.wf_rows("a\t@0\tEris Basics Hoodie\t11 colors\t0\na\t@0\tEris Sports Hoodie\t3 colors\t1\na\t@1\tHeat Pullover Hoodie\t5 colors\t0\nv\t@4\tDrip Drops Lips Hoodie\t3 of 5\t0\na\t@9\tBigness Pullover Hoodie\t2 colors\t2\na\t@27\tScorpio Hoodie\t\t0\na\thoodie:0\tPlain Pullover Hoodie\t11 colors\t0\na\thoodie:0\tCropped Hoodie\t11 colors\t0\na\t@19\tHinterland Hoodie\t11 colors\t0\na\t@13\tFerruccio Tucci Hoodie\t2 colors\t0\na\thoodie:0\tBlack pullover hoodie 11\t11 styles\t0", 3, 20, 111, 5);
 		m.wf_foot("Hash 0x0E9BF610, Hoodies \u203A Pullover hoodies", "↑ ↓\tBrowse\t← →\tColor\tEnter\tPut it on\tBackspace\tBack");
 		m.wf_card("Drip Drops Lips Hoodie", "Hoodies \u203A Pullover\t@4\tkwprb", "Pink", 3, 5, "Goes over your T-shirt and your tank top. Layers well with your necklace.", 1, 1);
+	}
+	static function body(m:Wardrobe.Main) {
+		m.wf_view("Chest", "Numpad 7/9 or right stick turns, Home/End zooms.\nTab shows the next part, Insert the other side.");
+		m.wf_head(3, "Skin & body  \u203A  Body shape", "2 / 10", "", "Type to search everything");
+		m.wf_rows("v\tperson:0\tReady-made body\tFit\t0\nb\tperson:1\tWeight\t35\t0\nb\tperson:2\tMuscle\t-60\t0\nb\tperson:3\tChest size\t0\t0\nb\tperson:4\tBelly\t100\t0\nb\tperson:5\tHips\t-100\t0\ns\tperson:6\tChest & shoulders\t7\t0\ns\tperson:7\tBelly & waist\t5\t0\na\tperson:8\tBack to my own body\t\t0", 1, 0, 9, 7);
+		m.wf_foot("Makes the whole body heavier or lighter.", "\u2191 \u2193\tBrowse\t\u2190 \u2192\tLess or more\tEnter\tBack to 0\tBackspace\tBack");
+		m.wf_card("", "", "", 0, 0, "", 0, 0);
 	}
 	static function settings(m:Wardrobe.Main) {
 		m.wf_view("", "");

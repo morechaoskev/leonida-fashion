@@ -14,6 +14,7 @@ the third column of the table.
 """
 import collections
 import json
+import pathlib
 import re
 import sys
 
@@ -372,6 +373,11 @@ def main():
                 break
         else:
             lost[category, name] += 1
+    for line in open(pathlib.Path(__file__).with_name("seen.txt"), encoding="utf-8"):
+        if not line.startswith("#"):
+            place, page, body, name, *pieces = line.strip().split("|")
+            at = next(i for i, r in enumerate(table) if r[:2] == (place, page))
+            pages[at][body, name] += [(int(p[:8], 16), p[9:]) for p in pieces]
     if lost:
         sys.exit(f"no page for {lost}")
 
@@ -389,7 +395,7 @@ def main():
         "# The pages of the wardrobe and the designs on them. Written by tools/make_designs.py.",
         "#",
         "# @place|page|the game's words for it",
-        "# body (m, w or a) and the number of the brand (see brands.rs)|design|hash, letter of the color (see TINTS there) and color|...",
+        "# body (m, w or a; a capital letter if others of its shape are something else) and the number of the brand (see brands.rs)|design|hash, letter of the color (see TINTS there) and color|...",
         "#",
         "# The names, colors and bodies are from the catalog of Kerosene, https://github.com/ACDevkit/Kerosene:",
         "#",

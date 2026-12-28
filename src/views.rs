@@ -2,6 +2,7 @@
 
 use core::f32::consts::PI;
 
+use crate::body::Area;
 use crate::kinds::PLACES;
 use crate::shelves::{Place, Shelf, Slot, STEP};
 
@@ -169,6 +170,18 @@ fn of(p: &Place) -> View {
             "Badges" | "Tags" | "Patches" | "Pins" => CHEST,
             _ => WHOLE,
         },
+    }
+}
+
+/// The view for a part of the body whose shape is changed.
+pub fn of_area(area: Area) -> View {
+    match area {
+        Area::Chest => View { turn: BIT, ..CHEST },
+        Area::Belly => View { turn: BIT, ..WAIST },
+        Area::Hips => View { turn: PI - SIDE, ..view("Waist", -0.1, 1.5) },
+        Area::Legs => LEGS,
+        Area::Arms => ARMS,
+        Area::Back => BACK,
     }
 }
 

@@ -10,6 +10,7 @@ use viper::appearance::Item;
 use viper::menu::Row;
 use viper::Model;
 
+use crate::body::{self, Area};
 use crate::brands::{BRANDS, GROUPS};
 use crate::designs::Tint;
 use crate::dress::Worn;
@@ -39,7 +40,6 @@ pub const TEXT_MAX: usize = 150;
 mod icon {
     use crate::icons::Icon;
 
-    pub const NONE: Icon = Icon::None;
     pub const YOU: Icon = Icon::Art("person", 2);
     pub const SKIN: Icon = Icon::Art("palette", 5);
     pub const COLOR: Icon = Icon::Art("palette", 0);
@@ -51,6 +51,9 @@ mod icon {
     pub const INFO: Icon = Icon::Art("question", 6);
     pub const WARNING: Icon = Icon::Art("broken", 8);
     pub const REPAIR: Icon = Icon::Art("wrench", 6);
+    pub const SHAPE: Icon = Icon::Art("person", 0);
+    pub const WEIGHT: Icon = Icon::Art("burger", 5);
+    pub const MUSCLE: Icon = Icon::Art("biceps", 0);
 }
 
 /// The sections of the menu.
@@ -94,10 +97,21 @@ pub enum Screen {
     /// The colors and styles of a piece, for when the mod's own screen isn't there.
     Styles(u32),
     Worn,
+    /// What was on lately.
+    Recent,
+    /// The outfits the player saved, and one of them.
+    Saved,
+    SavedOne(u32),
     Outfits,
     SkinTones,
+    /// How the body is shaped, all of it or one part.
+    Shape(Option<Area>),
     /// A page of characters.
     People(u8),
+    /// The pages of characters with tattoos, and one of them.
+    Ink(Option<u8>),
+    /// The tattoos of one character.
+    InkOf(u16),
     /// The game's list couldn't be read, and why.
     Failed(&'static str),
 }
@@ -116,6 +130,8 @@ pub enum Act {
     Tint,
     TakeOff(Vec<u32>),
     Outfit(u32),
+    /// Puts on all the tattoos a character has at once, in one of their looks.
+    Ink(u16, u16),
     /// Turns the player into a character, or gives that one other clothes.
     Become(u16),
     Yourself,
@@ -125,11 +141,20 @@ pub enum Act {
     ClothesOf,
     KeepClothes,
     KeepNow,
+    /// Saves what is worn as an outfit: a new one, or over this one.
+    SaveOutfit(Option<u32>),
+    LoadOutfit(u32),
+    DropOutfit(u32),
     Repair,
     PutBack,
     Forget,
     Grab,
     Retry,
+    /// The next ready-made body.
+    BodyType,
+    /// Puts a slider back in the middle, or all of them.
+    Slide(usize),
+    OwnBody,
 }
 
 /// A row.
@@ -202,7 +227,7 @@ impl Entry {
         let row = match self.kind {
             Kind::Page => Row::submenu(self.label.clone()),
             Kind::Switch(on) => Row::toggle(self.label.clone(), on),
-            Kind::Action | Kind::Choice | Kind::Message => Row::action(self.label.clone()),
+            Kind::Action | Kind::Choice | Kind::Slider | Kind::Message => Row::action(self.label.clone()),
         };
         row.detail(self.detail.clone()).description(self.about.clone()).marked(self.mark != Mark::None)
     }
@@ -236,6 +261,12 @@ pub struct Now {
     pub adds: bool,
     /// The mod's own screen isn't there, so VIper draws the menu.
     pub plain: bool,
+    /// The pieces had on lately, the newest first.
+    pub recent: Vec<u32>,
+    /// The saved outfits of this character: their numbers and how many pieces each has.
+    pub saved: Vec<(u32, usize)>,
+    /// The shape of the body, or why it can't be changed.
+    pub body: Option<Result<body::Seen, &'static str>>,
 }
 
 impl Now {
@@ -259,6 +290,11 @@ impl Now {
         } else {
             Mark::None
         }
+    }
+
+    /// The shape of the body, if it can be changed.
+    fn shape(&self) -> Option<body::Seen> {
+        self.body.and_then(Result::ok)
     }
 
     /// Whether the player looks like themselves.
@@ -298,7 +334,8 @@ pub fn hint(screen: &Screen) -> Option<&'static str> {
         Screen::Place(_) | Screen::List(..) | Screen::Brand(_) => Some("Type a color, a style or a hash"),
         Screen::Outfits => Some("Type a name or a hash"),
         Screen::People(_) => Some("Type a name to search"),
-        Screen::Tab(Tab::Settings) | Screen::Styles(_) | Screen::Worn | Screen::SkinTones | Screen::Failed(_) => None,
+        Screen::Ink(_) => Some("Type a name, like Dwnply"),
+        Screen::Tab(Tab::Settings) | Screen::Styles(_) | Screen::Worn | Screen::Recent | Screen::Saved | Screen::SavedOne(_) | Screen::SkinTones | Screen::Shape(_) | Screen::InkOf(_) | Screen::Failed(_) => None,
     }
 }
 
@@ -306,8 +343,17 @@ pub fn hint(screen: &Screen) -> Option<&'static str> {
 pub fn entries(w: &Wardrobe, now: &Now, screen: &Screen, search: &str) -> Vec<Entry> {
     let words = search::words(search);
     match *screen {
-        Screen::Tab(Tab::Wardrobe | Tab::Body) if !words.is_empty() => list(w, now, w.all(), Filter::NONE, &words, true),
+        Screen::Tab(Tab::Wardrobe | Tab::Body) if !words.is_empty() => {
+            let mut out = inked_named(w, now, &words);
+            let found = list(w, now, w.all(), Filter::NONE, &words, true);
+            // Not "nothing found" under somebody.
+            out.extend(found.into_iter().filter(|e| e.kind != Kind::Message));
+            if out.is_empty() { list(w, now, w.all(), Filter::NONE, &words, true) } else { out }
+        }
         Screen::Place(spot) if !words.is_empty() => list(w, now, spot, Filter::NONE, &words, false),
+        Screen::Ink(section) if section.is_some() || !words.is_empty() => inked(w, now, section, &words),
+        Screen::Ink(_) => inked_sections(w, now),
+        Screen::InkOf(who) => tattoos_of(w, now, who),
         Screen::Brand(b) if !words.is_empty() => list(w, now, w.all(), Filter::of_brand(b), &words, false),
         Screen::Tab(Tab::Characters) if !words.is_empty() => characters(now, None, &words),
         Screen::Tab(Tab::Wardrobe) => wardrobe(w, now),
@@ -320,8 +366,13 @@ pub fn entries(w: &Wardrobe, now: &Now, screen: &Screen, search: &str) -> Vec<En
         Screen::Brand(b) => brand(w, now, b),
         Screen::Styles(i) => styles(w, now, i),
         Screen::Worn => worn(w, now),
+        Screen::Recent => recent(w, now),
+        Screen::Saved => saved(now),
+        Screen::SavedOne(n) => saved_one(now, n),
         Screen::Outfits => outfits(w, now, &words),
         Screen::SkinTones => skin_tones(w, now),
+        Screen::Shape(None) => shape(now),
+        Screen::Shape(Some(area)) => shape_of(now, area),
         Screen::People(section) => characters(now, Some(section), &words),
         Screen::Failed(why) => vec![
             Entry::message(icon::WARNING, "The clothing list can't be read").about(format!("Why: {why}.")),
@@ -358,6 +409,10 @@ fn wardrobe(w: &Wardrobe, now: &Now) -> Vec<Entry> {
     let mut out = vec![Entry::page(icon::WORN, "Wearing now", Screen::Worn)
         .detail(count(on))
         .about("Everything you have on, with hair, tattoos and jewelry. Enter takes a piece off.")];
+    out.push(Entry::page(icon::OUTFIT, "My outfits", Screen::Saved).detail(count(now.saved.len())).about("Save what you wear, and put it on again with one press."));
+    if !now.recent.is_empty() {
+        out.push(Entry::page(icon::WORN, "Recently worn", Screen::Recent).about("Everything you had on lately, the newest first. Find a piece again here."));
+    }
     out.extend(shelves(w, now, false));
     out.push(
         Entry::page(icon::OUTFIT, "Complete outfits", Screen::Outfits)
@@ -378,11 +433,81 @@ fn wardrobe(w: &Wardrobe, now: &Now) -> Vec<Entry> {
 
 fn body(w: &Wardrobe, now: &Now) -> Vec<Entry> {
     let tone = tones(w).position(|p| now.worn_in(p.hash).is_some());
-    let mut out = vec![Entry::page(icon::SKIN, "Skin tone", Screen::SkinTones)
+    let shape = now.shape().map(|s| s.shape);
+    let mut out = vec![
+        Entry::page(icon::SHAPE, "Body shape", Screen::Shape(None))
+            .detail(shape.map_or("", |s| s.type_name()))
+            .on(shape.is_some_and(|s| !s.is_own()))
+            .about("Weight, muscle and every part of the body on its own. It stays that way after loading."),
+        Entry::page(icon::SKIN, "Skin tone", Screen::SkinTones)
         .detail(tone.map_or_else(|| "your own".to_string(), |i| format!("{} of {}", i + 1, tones(w).count())))
         .on(tone.is_some())
-        .about("The color of your body. The face keeps its own, so some tones fit better than others.")];
+        .about("The color of your body. The face keeps its own, so some tones fit better than others."),
+    ];
     out.extend(shelves(w, now, true));
+    out
+}
+
+/// A slider of the body.
+fn slider(now: &Now, icon: Icon, i: usize, about: &str) -> Entry {
+    let at = now.shape().map_or(0, |s| s.shape.at(i));
+    Entry::new(Kind::Slider, icon, body::slider_name(i), Act::Slide(i)).detail(format!("{at}")).about(about)
+}
+
+const fn icon_of(area: Area) -> Icon {
+    match area {
+        Area::Chest => Icon::Art("tank", 1),
+        Area::Belly => Icon::Art("hourglass", 7),
+        Area::Hips => Icon::Art("shorts", 4),
+        Area::Legs => Icon::Art("pants", 2),
+        Area::Arms => Icon::Art("biceps", 5),
+        Area::Back => Icon::Art("person", 6),
+    }
+}
+
+/// The page for the shape of the whole body.
+fn shape(now: &Now) -> Vec<Entry> {
+    let seen = match now.body {
+        Some(Ok(seen)) => seen,
+        Some(Err(why)) => return vec![Entry::message(icon::WARNING, "Not on this body").about(why)],
+        None => return vec![Entry::message(icon::INFO, "Nobody to shape right now")],
+    };
+    let mut out = vec![
+        Entry::new(Kind::Choice, Icon::Art("people", 4), "Body type", Act::BodyType)
+            .detail(seen.shape.type_name())
+            .about("Ready-made bodies. Left and right go through them; the sliders below change them further."),
+        slider(now, icon::WEIGHT, body::WEIGHT, "Fat on the whole body. Left makes you thinner, right heavier. Enter puts it back in the middle."),
+        slider(now, icon::MUSCLE, body::MUSCLE, "Muscle on the whole body. Enter puts it back in the middle."),
+    ];
+    for area in Area::ALL {
+        let parts: Vec<&str> = parts_of(seen.sliders, area).map(|(_, p)| p.name).collect();
+        if !parts.is_empty() {
+            let moved = seen.shape.moved(area);
+            let page = Entry::page(icon_of(area), area.name(), Screen::Shape(Some(area)));
+            let page = page.detail(if moved > 0 { format!("{moved} changed") } else { String::new() });
+            out.push(page.on(moved > 0).about(contents(&parts)).view(views::of_area(area)));
+        }
+    }
+    out.push(
+        Entry::action(icon::BACK, "Back to your own body", Act::OwnBody)
+            .detail(if seen.shape.is_own() { "nothing changed" } else { "" })
+            .about("Puts every slider back in the middle."),
+    );
+    out
+}
+
+fn parts_of(sliders: u64, area: Area) -> impl Iterator<Item = (usize, &'static body::Part)> {
+    body::PARTS.iter().enumerate().filter(move |(i, p)| p.area == area && sliders >> i & 1 == 1)
+}
+
+fn shape_of(now: &Now, area: Area) -> Vec<Entry> {
+    let sliders = now.shape().map_or(0, |s| s.sliders);
+    let mut out: Vec<Entry> = parts_of(sliders, area)
+        .map(|(i, _)| slider(now, icon_of(area), i, "Left is less, right is more. Enter puts it back in the middle.").view(views::of_area(area)))
+        .collect();
+    if out.is_empty() {
+        out.push(Entry::message(icon::INFO, "Nothing to shape here"));
+    }
     out
 }
 
@@ -436,10 +561,16 @@ fn place(w: &Wardrobe, now: &Now, spot: Spot) -> Vec<Entry> {
         .detail(count(all))
         .about("All of it in one list. Type to search it.")
         .view(view_of(w, spot))];
+    if spot.depth == 1 && w.pieces[spot.from as usize].shelf() == Some(Shelf::Tattoos) {
+        out.push(
+            Entry::page(icon::YOU, "By character", Screen::Ink(None))
+                .detail(count(w.inked.len()))
+                .about("Whose tattoos they are. Put on all that somebody has, or only one of them."),
+        );
+    }
     out.extend(branches.into_iter().map(|b| {
         let about = match b.group {
-            None | Some(Group::Own) => "",
-            Some(Group::Npc) => "What only NPCs wear in the game, for bodies like Jason's and Lucia's.",
+            None | Some(Group::Own | Group::Npc) => "",
             Some(Group::Big | Group::Child) => "Made for very heavy people. It looks odd on others without a body mod.",
         };
         Entry::page(b.icon(&w.pieces[b.spot.from as usize]), b.label.clone(), Screen::Place(b.spot))
@@ -549,7 +680,7 @@ fn list(w: &Wardrobe, now: &Now, spot: Spot, filter: Filter, words: &[String], e
         out.push(match w.list(spot, words, filter, 0, Limit::NONE).1 {
             0 => Entry::message(icon::INFO, "Nothing found").about("Try fewer letters, another word, or a hash like 0x1A2B3C4D."),
             n => Entry::message(icon::INFO, "Nothing for your character")
-                .about(format!("{} left out. See \"Show clothes of\" and \"Only what fits my character\" in the settings.", count(n))),
+                .about(format!("{} left out. See \"Show clothes for\" and \"Only what fits my character\" in the settings.", count(n))),
         });
     }
     out
@@ -600,13 +731,13 @@ pub fn about(now: &Now, p: &Piece, before: &str) -> String {
     }
     out += match p.whose() {
         _ if p.place.is_none() => "",
-        Group::Own => "",
-        Group::Npc => ", from NPCs",
+        Group::Own | Group::Npc => "",
         Group::Big => ", for big bodies",
         Group::Child => ", for children",
     };
-    // Else it is the player's body anyway.
-    if now.limit().female.is_none() {
+    // Else it is made for the player's body anyway.
+    let female = now.limit().female;
+    if female.is_none() || !p.who.suits(female) {
         out += match p.who {
             Who::Man => ", for men",
             Who::Woman => ", for women",
@@ -652,6 +783,31 @@ fn worn(w: &Wardrobe, now: &Now) -> Vec<Entry> {
             Entry { detail: shelf.to_string(), ..e }
         })
         .collect()
+}
+
+fn saved(now: &Now) -> Vec<Entry> {
+    let mut out = vec![Entry::action(icon::OUTFIT, "Save what I wear now", Act::SaveOutfit(None)).about("Makes a new outfit of everything you have on.")];
+    out.extend(now.saved.iter().map(|&(n, pieces)| Entry::page(icon::OUTFIT, format!("Outfit {n}"), Screen::SavedOne(n)).detail(format!("{pieces} pieces"))));
+    out
+}
+
+fn saved_one(now: &Now, n: u32) -> Vec<Entry> {
+    if !now.saved.iter().any(|o| o.0 == n) {
+        return vec![Entry::message(icon::INFO, "This outfit was deleted")];
+    }
+    vec![
+        Entry::action(icon::OUTFIT, "Put it on", Act::LoadOutfit(n)),
+        Entry::action(icon::REPAIR, "Save over it", Act::SaveOutfit(Some(n))).about("This outfit becomes what you wear now."),
+        Entry::action(icon::OFF, "Delete it", Act::DropOutfit(n)),
+    ]
+}
+
+fn recent(w: &Wardrobe, now: &Now) -> Vec<Entry> {
+    let out: Vec<Entry> = now.recent.iter().filter(|h| w.is_listed(**h)).filter_map(|h| w.index_of(*h)).map(|i| piece(w, now, i, true)).collect();
+    if out.is_empty() {
+        return vec![Entry::message(icon::INFO, "Nothing yet").about("What you put on shows up here.")];
+    }
+    out
 }
 
 fn outfits(w: &Wardrobe, now: &Now, words: &[String]) -> Vec<Entry> {
@@ -751,6 +907,88 @@ fn characters(now: &Now, section: Option<u8>, words: &[String]) -> Vec<Entry> {
         .collect()
 }
 
+fn tattoos(n: usize) -> String {
+    if n == 1 { "1 tattoo".to_string() } else { format!("{n} tattoos") }
+}
+
+/// Whether all of these are worn, or on their way.
+fn mark_of(now: &Now, all: &[u32]) -> Mark {
+    let marks: Vec<Mark> = all.iter().map(|h| now.mark(*h, None)).collect();
+    match marks.contains(&Mark::Loading) {
+        _ if marks.is_empty() || marks.contains(&Mark::None) => Mark::None,
+        true => Mark::Loading,
+        false => Mark::On,
+    }
+}
+
+/// The characters with tattoos, by the pages of the character list.
+fn inked_sections(w: &Wardrobe, now: &Now) -> Vec<Entry> {
+    let all: Vec<u16> = w.inked.iter().map(|p| p.who).collect();
+    let is_on = |section| w.inked.iter().any(|p| NPCS[usize::from(p.who)].2 == section && p.looks.iter().any(|l| mark_of(now, l) == Mark::On));
+    let row = |(i, n): (u8, usize)| {
+        Entry::page(icons::of_section(i), SECTIONS[usize::from(i)].0, Screen::Ink(Some(i)))
+            .detail(count(n))
+            .on(is_on(i))
+            .about("Everybody here who has tattoos. Type a name to search all of them at once.")
+    };
+    people::sections(&all).into_iter().map(row).collect()
+}
+
+/// A row for the tattoos of somebody.
+fn inked_row(w: &Wardrobe, now: &Now, who: u16, label: String) -> Option<Entry> {
+    let p = w.inked(who)?;
+    let detail = match p.looks.len() {
+        0 | 1 => tattoos(p.all.len()),
+        n => format!("{n} looks, {}", tattoos(p.all.len())),
+    };
+    let e = Entry::page(icons::of_section(NPCS[usize::from(who)].2), label, Screen::InkOf(who));
+    Some(e.detail(detail).on(p.looks.iter().any(|l| mark_of(now, l) == Mark::On)).about("Put on all of their tattoos, or only one of them."))
+}
+
+fn inked(w: &Wardrobe, now: &Now, section: Option<u8>, words: &[String]) -> Vec<Entry> {
+    let all: Vec<u16> = w.inked.iter().map(|p| p.who).collect();
+    let found = people::list(&all, section, words);
+    if found.is_empty() {
+        return vec![Entry::message(icon::INFO, "Nobody found").about("Try fewer letters. Some characters have no tattoos.")];
+    }
+    found.into_iter().filter_map(|i| inked_row(w, now, i, NPCS[usize::from(i)].3.to_string())).collect()
+}
+
+/// Whoever a search in everything names, for their tattoos.
+fn inked_named(w: &Wardrobe, now: &Now, words: &[String]) -> Vec<Entry> {
+    const MOST: usize = 3;
+    let is_named = |who: u16| {
+        let name = NPCS[usize::from(who)].3.to_lowercase();
+        words.iter().all(|x| name.split(|c: char| !c.is_alphanumeric()).any(|part| x.chars().count() > 2 && part.starts_with(x.as_str())))
+    };
+    let named: Vec<u16> = w.inked.iter().map(|p| p.who).filter(|who| is_named(*who)).collect();
+    // A word that many have in their names means something else.
+    if named.len() > MOST {
+        return Vec::new();
+    }
+    named.into_iter().filter_map(|i| inked_row(w, now, i, format!("{}'s tattoos", NPCS[usize::from(i)].3))).collect()
+}
+
+/// What somebody has on the skin: all at once, then each on its own.
+fn tattoos_of(w: &Wardrobe, now: &Now, who: u16) -> Vec<Entry> {
+    let Some(p) = w.inked(who) else { return vec![Entry::message(icon::INFO, "No tattoos")] };
+    let view = |of: &[u32]| views::of_places(of.iter().filter_map(|h| w.find(*h)?.place));
+    let look = |(i, l): (usize, &Vec<u32>)| {
+        let label = if p.looks.len() == 1 { "All of their tattoos".to_string() } else { format!("All at once, look {}", i + 1) };
+        let mark = mark_of(now, l);
+        let detail = if mark == Mark::None { tattoos(l.len()) } else { word(mark).to_string() };
+        let about = "Somebody else's set comes off for it. Single tattoos you added stay, up to one over the whole body.";
+        Entry::action(icons::of_shelf(Shelf::Tattoos), label, Act::Ink(who, i as u16)).detail(detail).mark(mark).about(about).view(view(l))
+    };
+    let mut out: Vec<Entry> = p.looks.iter().enumerate().map(look).collect();
+    out.extend(p.all.iter().take(MOST_ROWS).filter_map(|h| w.index_of(*h)).map(|i| piece(w, now, i, false)));
+    let on: Vec<u32> = p.all.iter().copied().filter(|h| now.worn_in(*h).is_some()).collect();
+    if !on.is_empty() {
+        out.push(Entry::action(icon::OFF, "Take these tattoos off", Act::TakeOff(on.clone())).detail(count(on.len())).view(view(&on)));
+    }
+    out
+}
+
 fn settings(now: &Now) -> Vec<Entry> {
     let s = &now.settings;
     let layering = match s.layering {
@@ -771,7 +1009,7 @@ fn settings(now: &Now) -> Vec<Entry> {
         choice(Icon::Art("stack", 0), "Layering", s.layering.name(), layering, Act::Layering),
         choice(
             Icon::Art("people", 4),
-            "Show clothes of",
+            "Show clothes for",
             settings::group_name(s.clothes_of),
             settings::group_about(s.clothes_of),
             Act::ClothesOf,
@@ -801,7 +1039,7 @@ fn settings(now: &Now) -> Vec<Entry> {
             Icon::Art("label", 1),
             Switch::OnlyMyFit,
             "Only what fits my character",
-            "Hides what is made for the other body. Turn it off to see every hash.",
+            "Hides clothes made for the other body. Jewelry, glasses, hats and bags show for both.",
         ),
         Entry::action(icon::REPAIR, "Repair my look now", Act::Repair)
             .about("Loads all your clothes again and puts them on, for when something is missing or looks wrong."),
@@ -814,9 +1052,9 @@ fn settings(now: &Now) -> Vec<Entry> {
         Entry::action(Icon::Art("floppy", 2), "Save the hash files", Act::Grab)
             .detail(now.saving.map_or_else(String::new, |n| format!("{n} of {}", dump::FILES)))
             .about("Reads all hashes from the game again and saves them as text files, one per category. A message says where."),
-        Entry::message(Icon::Art("star", 7), format!("Wardrobe Fashion {}", env!("CARGO_PKG_VERSION")))
+        Entry::message(Icon::Art("star", 7), format!("Leonida Fashion {}", env!("CARGO_PKG_VERSION")))
             .detail(format!("by {}", env!("CARGO_PKG_AUTHORS")))
-            .about("Free and open source. Updates are on the mod's page and on GitHub: morechaoskev/wardrobe-fashion."),
+            .about("Free and open source. Updates are on the mod's page and on GitHub: morechaoskev/leonida-fashion."),
     ]
 }
 
@@ -824,6 +1062,7 @@ fn settings(now: &Now) -> Vec<Entry> {
 pub fn view_of_page(screen: &Screen) -> View {
     match screen {
         Screen::SkinTones => FACE,
+        Screen::Shape(Some(area)) => views::of_area(*area),
         _ => WHOLE,
     }
 }
@@ -847,6 +1086,7 @@ mod tests {
             model: Some(Model::from_hash(LEADS[0])),
             lead: Some(0),
             settings: Settings { clothes_of: Group::Big, ..Default::default() },
+            body: Some(Ok(body::Seen { sliders: u64::MAX, ..Default::default() })),
             ..Default::default()
         }
     }
@@ -890,7 +1130,8 @@ mod tests {
                         pages += walk(w, now, &to, listed);
                     }
                 }
-                Act::Piece(_) if *screen != Screen::SkinTones => *listed += 1,
+                // The tattoos of somebody are in the categories as well.
+                Act::Piece(_) if !matches!(screen, Screen::SkinTones | Screen::InkOf(_)) => *listed += 1,
                 _ => {}
             }
         }
@@ -924,13 +1165,13 @@ mod tests {
         let w = from_index();
         let first = |tab| entries(w, &man(), &Screen::Tab(tab), "");
         let clothes = first(Tab::Wardrobe);
-        assert_eq!(labels(&clothes)[..3], ["Wearing now", "Tops", "Jackets & coats"]);
+        assert_eq!(labels(&clothes)[..3], ["Wearing now", "My outfits", "Tops"]);
         assert_eq!(clothes.last().unwrap().label, "Complete outfits");
-        assert!(clothes[1].about.starts_with("T-shirts, shirts, tank tops"), "{}", clothes[1].about);
-        assert_eq!((clothes[1].icon, clothes[1].view.name), (Icon::Art("tee", 0), "Upper body"));
+        assert!(clothes[2].about.starts_with("T-shirts, shirts, tank tops"), "{}", clothes[2].about);
+        assert_eq!((clothes[2].icon, clothes[2].view.name), (Icon::Art("tee", 0), "Upper body"));
         let body = first(Tab::Body);
-        assert_eq!(labels(&body), ["Skin tone", "Hair", "Beards, brows & lashes", "Tattoos", "Makeup", "Nails"]);
-        assert_eq!(clothes.len() - 2 + body.len() - 1, Shelf::ALL.len());
+        assert_eq!(labels(&body), ["Body shape", "Skin tone", "Hair", "Beards, brows & lashes", "Tattoos", "Makeup", "Nails"]);
+        assert_eq!(clothes.len() - 3 + body.len() - 2, Shelf::ALL.len());
         // Without the mod's own screen there are no tabs, so the sections are rows.
         let plain = entries(w, &Now { plain: true, ..man() }, &Screen::Tab(Tab::Wardrobe), "");
         assert_eq!(labels(&plain)[plain.len() - 4..], ["Brands", "Characters", "Skin & body", "Settings"]);
@@ -972,9 +1213,51 @@ mod tests {
     }
 
     #[test]
+    fn tattoos_are_found_by_who_has_them() {
+        let w = from_index();
+        let tattoos = w.branches(w.all(), Limit::NONE).into_iter().find(|b| b.label == Shelf::Tattoos.name()).unwrap().spot;
+        let page = entries(w, &man(), &Screen::Place(tattoos), "");
+        assert_eq!((page[1].label.as_str(), &page[1].act), ("By character", &Act::Open(Screen::Ink(None))));
+        // Every section leads to people, and everybody to tattoos.
+        let sections = entries(w, &man(), &Screen::Ink(None), "");
+        assert_eq!(sections[0].label, "Story characters");
+        let mut people = 0;
+        for s in &sections {
+            check(s);
+            let Act::Open(screen) = &s.act else { panic!() };
+            for e in entries(w, &man(), screen, "") {
+                check(&e);
+                let Act::Open(Screen::InkOf(who)) = e.act else { panic!() };
+                let rows = entries(w, &man(), &Screen::InkOf(who), "");
+                rows.iter().for_each(check);
+                assert!(rows.iter().any(|r| matches!(r.act, Act::Ink(..) | Act::Piece(_))), "{}", e.label);
+                people += 1;
+            }
+        }
+        assert_eq!(people, w.inked.len());
+
+        // Dwnply is found by name, on this page and from anywhere.
+        let found = entries(w, &man(), &Screen::Ink(None), "dwnply");
+        let Act::Open(Screen::InkOf(who)) = found[0].act else { panic!() };
+        assert_eq!((found.len(), found[0].label.as_str()), (1, "Dwnply"));
+        assert_eq!(entries(w, &man(), &Screen::Tab(Tab::Body), "dwnply")[0].act, Act::Open(Screen::InkOf(who)));
+        assert!(!entries(w, &man(), &Screen::Tab(Tab::Body), "black").iter().any(|e| matches!(e.act, Act::Open(_))));
+        let his = entries(w, &man(), &Screen::InkOf(who), "");
+        assert_eq!((his[0].label.as_str(), &his[0].act, his.len()), ("All of their tattoos", &Act::Ink(who, 0), 2));
+
+        // With them on, the page says so and takes them off.
+        let hash = w.inked(who).unwrap().all[0];
+        let now = wearing(&[(hash, w.find(hash).unwrap().variants[0])], man());
+        let his = entries(w, &now, &Screen::InkOf(who), "");
+        assert_eq!((his[0].mark, his.last().unwrap().act.clone()), (Mark::On, Act::TakeOff(vec![hash])));
+        assert_eq!(entries(w, &now, &Screen::Ink(None), "").iter().filter(|e| e.mark == Mark::On).count(), 1);
+    }
+
+    #[test]
     fn what_is_worn_is_marked_and_comes_off() {
         let w = from_index();
-        let i = piece_where(w, |p| p.variants.len() > 1 && p.color.is_empty());
+        let is_alone = |i: &u32| w.colors(*i).len() == 1;
+        let i = (0..w.totals.listed as u32).filter(|i| w.pieces[*i as usize].variants.len() > 1).find(is_alone).unwrap();
         let p = &w.pieces[i as usize];
         let now = wearing(&[(p.hash, p.variants[1])], anybody());
         let home = entries(w, &now, &Screen::Tab(Tab::Wardrobe), "");
@@ -1004,9 +1287,10 @@ mod tests {
         let (tops, _) = w.descend(w.branches(w.all(), Limit::NONE)[0].spot, Limit::NONE);
         let last = |now: &Now| entries(w, now, &Screen::List(tops, Filter::NONE), "").pop().unwrap();
         assert_eq!(last(&now).act, Act::TakeOff(vec![p.hash]));
-        // There are more tops than one page has room for.
-        let all = w.list(tops, &[], Filter::NONE, 0, Limit::NONE).1;
-        assert_eq!(last(&anybody()).label, format!("{} more", count(all - MOST_ROWS)));
+        // There are more pieces than one page has room for.
+        let all = w.list(w.all(), &[], Filter::NONE, 0, Limit::NONE).1;
+        let everything = entries(w, &anybody(), &Screen::List(w.all(), Filter::NONE), "");
+        assert_eq!(everything.last().unwrap().label, format!("{} more", count(all - MOST_ROWS)));
     }
 
     #[test]
@@ -1033,7 +1317,24 @@ mod tests {
         let now = wearing(&[(hash, 0)], anybody());
         let all = entries(w, &now, &Screen::SkinTones, "");
         assert_eq!((all[0].mark, all[3].mark, &all[0].act), (Mark::None, Mark::On, &Act::TakeOff(vec![hash])));
-        assert_eq!(entries(w, &now, &Screen::Tab(Tab::Body), "")[0].detail, "3 of 13");
+        assert_eq!(entries(w, &now, &Screen::Tab(Tab::Body), "")[1].detail, "3 of 13");
+    }
+
+    #[test]
+    fn a_body_has_only_the_sliders_that_do_something() {
+        let of = |sliders: u64| {
+            let now = Now { body: Some(Ok(body::Seen { sliders, ..Default::default() })), ..man() };
+            let first = shape(&now);
+            let all: usize = Area::ALL.iter().map(|a| shape_of(&now, *a).iter().filter(|e| e.kind == Kind::Slider).count()).sum();
+            (first.iter().filter(|e| e.kind == Kind::Page).count(), first.iter().filter(|e| e.kind == Kind::Slider).count(), all)
+        };
+        assert_eq!((of(u64::MAX), of(0b1), of(0)), ((6, 2, 36), (1, 2, 1), (0, 2, 0)));
+        for body in [None, Some(Err("Not here."))] {
+            let all = shape(&Now { body, ..man() });
+            assert_eq!((all.len(), all[0].kind, &all[0].act), (1, Kind::Message, &Act::Nothing));
+        }
+        let e = &shape(&man())[1];
+        assert_eq!((e.label.as_str(), e.detail.as_str(), &e.act), ("Weight", "0", &Act::Slide(body::WEIGHT)));
     }
 
     #[test]

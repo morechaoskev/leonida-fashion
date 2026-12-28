@@ -1,4 +1,4 @@
-// The screen of Wardrobe Fashion: the panel with the tabs and the list on the left, the card of the
+// The screen of Leonida Fashion: the panel with the tabs and the list on the left, the card of the
 // highlighted piece at the lower right and what the camera shows at the upper right. The mod calls
 // the `wf_...` functions of the root; the game draws the movie by itself.
 //

@@ -74,27 +74,6 @@ class Art {
 		Paint.gel(g, 0, 0, 36, 36, 11, color);
 		draw(g, brand ? Brand.picture(key) : key.substr(0, at), 5.5, 5, 25, Paint.tones(color));
 	}
-
-	/** The letters of the title from `x` on, `size` high; `second`: those of the other word. */
-	public static function word(g:Graphics, second:Bool, x:Float, y:Float, size:Float, fill:Graphics->Void) {
-		var lines = ArtData.LOGO.split("\n"), other = false;
-		for (line in lines) {
-			if (line == "-") other = true;
-			else if (other == second) letter(g, line, x, y, size, fill);
-		}
-	}
-
-	static function letter(g:Graphics, line:String, x:Float, y:Float, size:Float, fill:Graphics->Void) {
-		var bar = line.indexOf("|"), place = line.substr(0, bar).split(","), d = line.substr(bar + 1), at = 0;
-		var from = x + Std.parseFloat(place[0]) * size, top = y + Std.parseFloat(place[1]) * size;
-		while (at < d.length) {
-			var end = at + 1;
-			while (end < d.length && StringTools.fastCodeAt(d, end) < LETTER_A) end += 4;
-			fill(g);
-			outline(g, d, at + 1, end, from - size * 0.25, top, size * 1.5 / MOST);
-			at = end;
-		}
-	}
 }
 
 /** Shows one picture at a time. Drawn ones are kept for whoever shows the same one next. */

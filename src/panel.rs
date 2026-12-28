@@ -35,6 +35,8 @@ pub enum Kind {
     Action,
     Page,
     Choice,
+    /// From less to more; what is written next to it is where it is, from −100 to 100.
+    Slider,
     Switch(bool),
     Message,
 }
@@ -45,6 +47,7 @@ impl Kind {
             Kind::Action => 'a',
             Kind::Page => 's',
             Kind::Choice => 'v',
+            Kind::Slider => 'b',
             Kind::Switch(false) => '0',
             Kind::Switch(true) => '1',
             Kind::Message => 'm',

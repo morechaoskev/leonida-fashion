@@ -28,11 +28,12 @@ use crate::people;
 use crate::search;
 use crate::settings::{self, Keep, Switch};
 use crate::smooth;
+use crate::shelves::Shelf;
 use crate::views::{self, View};
 use crate::wardrobe::{Filter, Look, Piece, Wardrobe};
 use crate::{catalog, App};
 
-const TITLE: &str = "Wardrobe Fashion";
+const TITLE: &str = "Leonida Fashion";
 /// The longest piece name there is room for as a page title.
 const TITLE_MAX: usize = 25;
 /// Between two pages in the line above the list.
@@ -185,6 +186,16 @@ fn tints(w: &Wardrobe, looks: &[Look]) -> String {
     looks.iter().map(|l| letter(l).unwrap_or('-')).collect()
 }
 
+/// What the left and right keys change on a row that isn't a piece.
+fn side_word(act: &Act) -> &'static str {
+    match act {
+        Act::Tint => "color",
+        Act::BodyType => "body",
+        Act::Slide(_) => "less, more",
+        _ => "",
+    }
+}
+
 /// The keys under the list, for the row they work on. `word` is what left and right change on it,
 /// `is_on` whether what it shows is worn, and `off` whether there is something to take off.
 fn keys(open: &Open, is_first: bool, light: Option<&Entry>, word: &str, is_on: bool, off: bool, camera: bool) -> String {
@@ -198,12 +209,15 @@ fn keys(open: &Open, is_first: bool, light: Option<&Entry>, word: &str, is_on: b
     let enter = light.map_or("", |e| match &e.act {
         Act::Nothing => "",
         Act::Open(_) => "Open",
-        Act::Piece(_) if is_on => "Take off",
-        Act::Piece(_) | Act::Style(..) | Act::Outfit(_) => "Put it on",
+        Act::Piece(_) | Act::Ink(..) if is_on => "Take off",
+        Act::Piece(_) | Act::Style(..) | Act::Outfit(_) | Act::LoadOutfit(_) => "Put it on",
+        Act::Ink(..) => "Put them on",
         Act::TakeOff(_) => "Take off",
         Act::Become(_) => "Become",
         Act::Turn(_) | Act::Layering | Act::ClothesOf | Act::KeepClothes => "Change",
         Act::Tint => "Next color",
+        Act::BodyType => "Next",
+        Act::Slide(_) => "Middle",
         _ => "Do it",
     });
     if !enter.is_empty() {
@@ -322,6 +336,9 @@ impl Handler {
             remembers: !keeper.is_empty(),
             adds: dresser.is_adding(),
             plain: app.panel().is_broken(),
+            recent: keeper.recent(),
+            saved: model.map_or_else(Vec::new, |m| keeper.saved(m).iter().map(|o| (o.0, o.1.len())).collect()),
+            body: Some(app.body().seen(g)),
         };
         if now != self.now {
             self.now = now;
@@ -383,7 +400,7 @@ impl Handler {
         let (looks, word) = match e.act {
             Act::Piece(i) => (w.looks(i, self.now.limit()), pages::looks_of(&w, i, self.now.limit()).0),
             Act::Style(i, style) => (Vec::from([(i, style)]), ""),
-            _ => (Vec::new(), if e.act == Act::Tint { "color" } else { "" }),
+            _ => (Vec::new(), side_word(&e.act)),
         };
         let look = e.piece().map_or(0, |i| {
             // What is worn is shown as it is worn, unless something else was asked for.
@@ -422,8 +439,14 @@ impl Handler {
         }
         match self.light.as_ref()?.act {
             Act::Outfit(i) => Some(Pick::Outfit(i)),
+            Act::Ink(who, look) => Some(Pick::Ink(who, look)),
             _ => None,
         }
+    }
+
+    /// The tattoos of one look of somebody.
+    fn ink<'w>(&self, w: &'w Wardrobe, who: u16, look: u16) -> &'w [u32] {
+        w.inked(who).and_then(|p| p.looks.get(usize::from(look))).map_or(&[], |l| l)
     }
 
     fn is_worn(&self, w: &Wardrobe, pick: Pick) -> bool {
@@ -431,6 +454,7 @@ impl Handler {
         match pick {
             Pick::Piece(i) => on.contains(&i),
             Pick::Outfit(i) => w.outfits.get(i as usize).is_some_and(|o| !o.items.is_empty() && o.items.iter().all(|i| on.contains(i))),
+            Pick::Ink(who, look) => self.ink(w, who, look).iter().all(|h| on.iter().any(|i| i.hash == *h)),
         }
     }
 
@@ -493,6 +517,13 @@ impl Handler {
             }
             Act::TakeOff(hashes) => return self.take_off(g, &hashes),
             Act::Outfit(i) => dresser.wear(g, Pick::Outfit(i), mode)?,
+            Act::Ink(who, look) => {
+                let w = self.app.wardrobe();
+                if self.is_worn(&w, Pick::Ink(who, look)) {
+                    return self.take_off(g, self.ink(&w, who, look));
+                }
+                dresser.wear(g, Pick::Ink(who, look), mode)?;
+            }
             Act::Become(i) => {
                 let (model, kept) = (people::model_of(i), keeper.kept());
                 let lead = people::lead_of(model);
@@ -534,12 +565,38 @@ impl Handler {
                 };
                 dress::tell(g, &format!("these clothes are remembered now{when}"));
             }
+            Act::SaveOutfit(n) => {
+                dresser.end_trial(g);
+                let model = self.now.model.ok_or("your character can't be told")?;
+                let items = dresser.worn(g).items;
+                if items.is_empty() {
+                    return Err("your clothes are just changing; try again".to_string());
+                }
+                let n = keeper.save_outfit(g, model, n, items).map_err(dress::reason)?;
+                dress::tell(g, &format!("saved as Outfit {n}"));
+                self.look(g);
+                self.version += 1;
+            }
+            Act::LoadOutfit(n) => {
+                let model = self.now.model.ok_or("your character can't be told")?;
+                let found = keeper.saved(model).into_iter().find(|o| o.0 == n);
+                dresser.load_saved(g, found.ok_or("this outfit was deleted")?.1)?;
+            }
+            Act::DropOutfit(n) => {
+                let model = self.now.model.ok_or("your character can't be told")?;
+                keeper.delete_outfit(g, model, n).map_err(dress::reason)?;
+                self.look(g);
+                self.version += 1;
+            }
             Act::Repair => dresser.repair(g)?,
             Act::PutBack => dresser.put_back(g)?,
             Act::Forget => {
                 keeper.forget(g)?;
                 dress::tell(g, "nothing is kept any more");
             }
+            Act::BodyType => self.app.body().next_type(g, true),
+            Act::Slide(i) => self.app.body().clear(g, i),
+            Act::OwnBody => self.app.body().reset(g),
             Act::Grab => {
                 if self.app.saving().is_none() {
                     self.app.read(g)?;
@@ -582,6 +639,11 @@ impl Handler {
             Some(Act::Open(Screen::Place(spot))) => of(*spot, None),
             Some(Act::Open(Screen::List(spot, filter))) => of(*spot, filter.brand),
             Some(Act::Open(Screen::Brand(b))) => of(w.all(), Some(*b)),
+            Some(Act::Ink(who, look)) => self.ink(w, *who, *look).to_vec(),
+            Some(Act::Open(Screen::InkOf(who))) => {
+                let all = w.inked(*who).map_or(&[][..], |p| &p.all);
+                all.iter().copied().filter(|h| self.now.worn_in(*h).is_some()).collect()
+            }
             _ => self.worn_here(w),
         }
     }
@@ -651,6 +713,7 @@ impl Handler {
         }
         let verdict = match pick {
             Pick::Outfit(_) => fit::of_outfit(),
+            Pick::Ink(..) => fit::of_tattoos(),
             Pick::Piece(i) => {
                 let outlook = self.app.dresser().outlook(g, i, self.now.settings.layering);
                 match (outlook, w.find(i.hash)) {
@@ -711,6 +774,16 @@ impl Handler {
                     ..Card::default()
                 }
             }
+            (None, Pick::Ink(who, look)) => Card {
+                title: format!("{}'s tattoos", NPCS[usize::from(who)].3),
+                place: "Tattoos".to_string(),
+                icon: icons::of_shelf(Shelf::Tattoos),
+                style: match self.ink(w, who, look).len() {
+                    1 => "1 tattoo".to_string(),
+                    n => format!("{n} tattoos"),
+                },
+                ..Card::default()
+            },
             _ => return Card::default(),
         };
         let phase = self.app.dresser().trial().filter(|t| t.0 == pick).map(|t| t.1);
@@ -872,6 +945,14 @@ impl MenuHandler for Handler {
                 self.follow(g, menu);
                 match (self.light.as_ref(), self.open.last().map(|o| o.screen)) {
                     (Some(l), _) if l.act == Act::Tint => self.turn_tint(right),
+                    (Some(l), _) if matches!(l.act, Act::Slide(_) | Act::BodyType) => {
+                        let body = self.app.body();
+                        match l.act {
+                            Act::Slide(i) => body.turn(g, i, right),
+                            _ => body.next_type(g, right),
+                        }
+                        self.look(g);
+                    }
                     (Some(l), _) if l.looks.len() > 1 => self.turn_look(g, right),
                     (_, Some(Screen::Tab(tab))) => self.show_tab(menu, settings::turn(&Tab::ALL, tab, right)),
                     _ => {}
@@ -898,6 +979,24 @@ impl MenuHandler for Handler {
 }
 
 impl Handler {
+    /// Does what the lab chose.
+    #[cfg(feature = "watch")]
+    fn asked(&mut self, g: &Game<'_>, menu: &mut Menu) {
+        for act in self.app.lab().ask.take() {
+            let answer = if act == Act::Nothing {
+                self.show_tab(menu, Tab::Wardrobe);
+                Ok(())
+            } else {
+                self.act(g, menu, act.clone())
+            };
+            viper::log!("LAB chose {act:?}: {answer:?}");
+            self.look(g);
+            self.version += 1;
+            self.refresh(menu);
+            self.follow(g, menu);
+        }
+    }
+
     /// Everything a tick does.
     fn all(&mut self, g: &Game<'_>, menu: &mut Menu) {
         let Some(page) = menu.page().map(|p| p.id) else { return };
@@ -911,6 +1010,8 @@ impl Handler {
             self.refresh(menu);
             self.follow(g, menu);
         });
+        #[cfg(feature = "watch")]
+        self.asked(g, menu);
         let w = self.app.wardrobe();
         let moves = g.time("keys", || self.inputs.read(g));
         if moves.take_off {

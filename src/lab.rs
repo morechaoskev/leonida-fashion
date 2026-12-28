@@ -6,18 +6,20 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::sync::atomic::Ordering;
 
 use viper::appearance::Item;
 use viper::{Flow, Game, Model};
 
+use crate::body::{MUSCLE, WEIGHT};
 use crate::dress::{self, Dresser, Pick};
 use crate::kinds::PLACES;
 use crate::layers::Mode;
+use crate::pages::{Act, Screen};
 use crate::shelves::Shelf;
-use crate::views::{self, View};
-use crate::wardrobe::{Filter, Group, Limit, Wardrobe};
+use crate::views::{self, View, WHOLE};
+use crate::wardrobe::{Filter, Group, Limit, Spot, Wardrobe};
 use crate::{catalog, fast, palettes, smooth, App};
 
 /// What the menu and the lab tell each other.
@@ -28,6 +30,8 @@ pub struct Lab {
     /// What the camera shows meanwhile, and what the menu takes for highlighted.
     pub view: Cell<Option<View>>,
     pub pick: Cell<Option<Pick>>,
+    /// What the menu does next, as if somebody chose it. `Act::Nothing` goes to the first page.
+    pub ask: RefCell<Vec<Act>>,
 }
 
 #[allow(dead_code)]
@@ -67,53 +71,149 @@ enum Do {
     Idle(u64),
     /// Puts on the nth piece of a page that only inherits a style, in that style.
     Inherit(&'static str, usize),
+    /// Reports the hair and beard the character was given, and what other hair there is.
+    Hair(&'static str),
+    /// Takes that off without the mod knowing, the way the game loses it: with nothing in its place, or
+    /// with the character's own hair.
+    Lose(bool),
+    /// Puts on every piece of a page, one after the other, and says which don't show.
+    Each(&'static str),
+    /// Puts on all the tattoos of a character, by the game's name for them.
+    Ink(&'static str),
+    /// Moves a slider of the body to a number.
+    Slide(usize, i8),
+    /// The next ready-made body, so many times.
+    Shaped(usize),
+    /// The character's own body again.
+    OwnBody,
+    /// Writes to the log which controls of the body are not what they were at the first of these, and asks
+    /// for a picture.
+    Body(&'static str),
+    /// Chooses this in the menu.
+    Ask(Act),
+    /// What the camera shows in the next pictures; with none, what the menu would.
+    See(Option<View>),
+    /// Opens a page of clothes, like Necklaces.
+    Page(&'static str),
+    /// Asks for a picture.
+    Shot(&'static str),
+    /// Remembers what is worn, and says what is different from that now.
+    Mark,
+    Same(&'static str),
 }
 use Do::*;
 
-/// For a game with a character of its own.
+/// For a game with a character of its own, and a copy of the player's looks.
 const PLAN: &[Do] = &[
-    Rays(&[1, 2, 16, 32, 64, 128, 256, 512, 1024]),
-    // Pendants and chains.
-    Wear("Necklaces", 0),
-    Wear("Necklaces", 1),
-    Put(0x8214_C3F7, 0xC3A0_87DC),
-    Look("pendant", "Necklaces"),
-    Put(0, 0x94BC_036D),
-    Put(0, 0xBB63_7E12),
-    Put(0, 0x3667_52BC),
-    Look("pendants", "Necklaces"),
-    // Two watches, the way the menu does it.
-    Wear("Watches", 0),
-    Wear("Watches", 3),
-    Look("two-watches", "Watches"),
-    Wear("Belts & attachments", 0),
-    Wear("Belts & attachments", 3),
-    Look("belts", "Belts & attachments"),
-    Shapes("lucia"),
-    // One that doesn't show: the menu says so.
-    Put(0, 0x6834_B0A0),
-    Look("notice", "Shoes"),
-    Back,
-    // Nobody does anything for a while.
-    Look("idle-before", "Jackets"),
-    Idle(75_000),
-    Look("idle-after", "Jackets"),
     Be(0),
-    Wear("Necklaces", 0),
-    Wear("Necklaces", 1),
-    Put(0x8214_C3F7, 0),
-    Look("jason-pendant", "Necklaces"),
-    Wear("Watches", 0),
-    Wear("Watches", 3),
-    Look("jason-two-watches", "Watches"),
-    Shapes("jason"),
+    Idle(12_000),
+    // What the mod kept under its old name.
+    Look("kept", "Necklaces"),
+    Hair("kept"),
+    // The shape of the body. The camera looks at all of him.
+    Body("own"),
+    Slide(WEIGHT, 100),
+    Idle(1_500),
+    Body("heavy"),
+    Slide(WEIGHT, -100),
+    Idle(1_500),
+    Body("thin"),
+    Slide(WEIGHT, 0),
+    Slide(MUSCLE, 100),
+    Idle(1_500),
+    Body("muscle"),
+    OwnBody,
+    Shaped(3),
+    Idle(1_500),
+    Body("type"),
+    Ask(Act::Open(Screen::Shape(None))),
+    Idle(1_500),
+    Shot("page-body"),
+    Ask(Act::Nothing),
+    OwnBody,
+    Idle(1_500),
+    Body("own-again"),
+    // Tattoos of others: a set of small ones, one over the whole upper body, a single one with it, and
+    // somebody else's over the whole body.
+    Strip(Shelf::Outerwear),
+    Strip(Shelf::Tops),
+    Ink("cs_mario_the_dancer"),
+    Look("tattoos-of-mario", "T-shirts"),
+    Ink("cs_dwnply"),
+    Look("tattoos-of-dwnply", "T-shirts"),
+    See(Some(views::UPPER)),
+    Ask(Act::Open(Screen::Ink(None))),
+    Idle(1_500),
+    Shot("page-tattoos"),
+    Ask(Act::Nothing),
+    Put(0x5E04_1B9A, 0),
+    Look("tattoos-and-one", "T-shirts"),
+    Ink("cs_brittney_billysgang"),
+    Look("tattoos-of-brittney", "T-shirts"),
     Back,
+    // What the menu didn't have before.
+    Put(0x0C85_8CB4, 0),
+    Put(0x10E6_9325, 0),
+    Put(0x0814_D3E6, 0),
+    Look("new", "Necklaces"),
+    Look("new-face", "Sunglasses"),
+    Back,
+    // The chain that was gone.
+    Put(0x9586_12AE, 0),
+    Idle(20_000),
+    Look("chain", "Necklaces"),
+    See(Some(views::UPPER)),
+    Page("Necklaces"),
+    Idle(1_500),
+    Shot("page-chains"),
+    Ask(Act::Nothing),
+    // An outfit with it: saved, everything taken off, and put on again. Remembering what is worn doesn't
+    // take anything off either.
+    Ask(Act::Open(Screen::Saved)),
+    Ask(Act::SaveOutfit(None)),
+    Mark,
+    Shot("my-outfits"),
+    Ask(Act::KeepNow),
+    Idle(3_000),
+    Same("after remembering"),
+    Strip(Shelf::Jewelry),
+    Strip(Shelf::Tops),
+    Strip(Shelf::Bottoms),
+    Strip(Shelf::Hair),
+    Same("with a lot of it off"),
+    Ask(Act::Open(Screen::SavedOne(1))),
+    Shot("one-outfit"),
+    Ask(Act::LoadOutfit(1)),
+    Idle(3_000),
+    Same("with the outfit on again"),
+    Look("outfit", "Necklaces"),
+    // The pages that are new.
+    Ask(Act::Nothing),
+    Ask(Act::Open(Screen::Recent)),
+    Shot("recently-worn"),
+    Ask(Act::Nothing),
+    Ask(Act::Open(Screen::Shape(None))),
+    Shot("body-shape"),
+    Ask(Act::Nothing),
+    Ask(Act::Open(Screen::Ink(None))),
+    Shot("by-character"),
+    Ask(Act::Nothing),
+    Ask(Act::DropOutfit(1)),
+    Back,
+    // More pictures for the mod's page.
     Be(1),
-    Wear("T-shirts", 0),
-    Wear("Hoodies", 0),
-    Wear("Necklaces", 0),
-    Put(0, 0xC3A0_87DC),
-    Look("for-walking", "Jackets"),
+    Idle(3_000),
+    Put(0, 0x2C86_8A97),
+    See(Some(WHOLE)),
+    Page("Dresses"),
+    Idle(3_000),
+    Shot("page-dresses"),
+    Ask(Act::Nothing),
+    Idle(1_500),
+    Shot("page-home"),
+    Back,
+    See(None),
+    Be(0),
 ];
 
 /// For a game that somebody plays: only with the character they are, and all of it is taken back.
@@ -166,7 +266,7 @@ fn plan() -> &'static [Do] {
 /// What the message says once the menu can be opened.
 pub fn ready(usual: String) -> String {
     if is_live() {
-        String::from("Wardrobe Fashion test: stand still on foot, then press F3 once. It takes 2 minutes.")
+        String::from("Leonida Fashion test: stand still on foot, then press F3 once. It takes 2 minutes.")
     } else {
         usual
     }
@@ -184,6 +284,16 @@ const BODY_MS: u64 = 9_000;
 const CAMERA_MS: u64 = 1_200;
 /// How long something to look at may take to load.
 const STUCK_MS: u64 = 15_000;
+
+/// How long one of many is on before it is looked at, and before the next one, for the picture.
+const EACH_MS: u64 = 1_500;
+const PICTURE_MS: u64 = 1_100;
+/// Jason's own hair.
+const OWN_HAIR: [u32; 1] = [0xCCE8_414E];
+
+fn is_hair(w: &Wardrobe, hash: u32) -> bool {
+    w.find(hash).is_some_and(|p| matches!(p.shelf(), Some(Shelf::Hair | Shelf::Beards)))
+}
 
 /// The nth row of a page.
 fn piece(g: &Game<'_>, w: &Wardrobe, page: &str, group: Group, nth: usize) -> Option<Item> {
@@ -204,23 +314,17 @@ fn wear(g: &Game<'_>, w: &Wardrobe, d: &Dresser, i: Option<Item>, mode: Mode, wa
     }
 }
 
+/// A piece of the list the wardrobe is made of, as text.
+pub fn found_line(g: &Game<'_>, p: &catalog::Raw) -> String {
+    let hashes = |all: &[u32]| all.iter().map(|v| format!("{v:08X}")).collect::<Vec<_>>().join(" ");
+    let (variants, look, name) = (hashes(&p.variants), hashes(&p.look), crate::game_name(g, p.hash).unwrap_or_default());
+    format!("P\t{:08X}\t{:08X}\t{}\t{:016X}\t{variants}\t{look}\t{}\t{name}\n", p.hash, p.kind, u8::from(p.body), p.model, p.name)
+}
+
 /// The list the wardrobe is made of, as text.
 fn found_text(g: &Game<'_>, f: &catalog::Found) -> String {
-    let hashes = |all: &[u32]| all.iter().map(|v| format!("{v:08X}")).collect::<Vec<_>>().join(" ");
     let name = |hash: u32| crate::game_name(g, hash).unwrap_or_default();
-    let mut out = String::new();
-    for p in &f.pieces {
-        let (variants, look) = (hashes(&p.variants), hashes(&p.look));
-        out += &format!(
-            "P\t{:08X}\t{:08X}\t{}\t{:016X}\t{variants}\t{look}\t{}\t{}\n",
-            p.hash,
-            p.kind,
-            u8::from(p.body),
-            p.model,
-            p.name,
-            name(p.hash)
-        );
-    }
+    let mut out: String = f.pieces.iter().map(|p| found_line(g, p)).collect();
     for o in &f.outfits {
         let items: Vec<String> = o.items.iter().map(|(h, v)| format!("{h:08X}:{v:08X}")).collect();
         out += &format!("O\t{:08X}\t{}\t{}\t{}\n", o.hash, items.join(" "), o.name, name(o.hash));
@@ -296,6 +400,12 @@ pub fn start(g: &Game<'_>, app: &App) {
     let app = app.clone();
     let (mut at, mut from, mut looks) = (0usize, 0u64, 0u8);
     let mut wanted: Vec<Item> = Vec::new();
+    // The pieces of a page that are still to come, the one that is on, and whether there is a picture.
+    let mut each: Option<(Vec<Item>, Option<Item>, bool)> = None;
+    let mut base: Vec<[u32; 3]> = Vec::new();
+    // The controls of the body before anything was moved.
+    let mut body: Vec<(u32, f32)> = Vec::new();
+    let mut marked: Vec<u32> = Vec::new();
     // Until when nobody does anything, and what was in the log about it last.
     let (idle, mut told, mut second) = (Cell::new(0u64), String::new(), 0u64);
     g.every(50, move |g| {
@@ -314,6 +424,9 @@ pub fn start(g: &Game<'_>, app: &App) {
                 }
                 (told, second) = (is, now);
             }
+        }
+        if base.is_empty() && !app.wardrobe().is_empty() {
+            base = catalog::slots(false);
         }
         let Some(open) = lab.open.get() else {
             if at == 0 {
@@ -339,6 +452,9 @@ pub fn start(g: &Game<'_>, app: &App) {
         let Some(step) = plan().get(at) else {
             lab.view.set(None);
             viper::log!("LAB done");
+            if !is_live() {
+                crate::survey::start(g, &app, core::mem::take(&mut base));
+            }
             return Ok(Flow::Stop);
         };
         if let Look(name, page) = step {
@@ -353,6 +469,44 @@ pub fn start(g: &Game<'_>, app: &App) {
             } else if looks == 1 && now >= from + AGAIN_MS {
                 report(g, &w, &d, app.pace(), (name, "later"), &wanted);
                 (looks, at, from) = (0, at + 1, now - NEXT_MS + 600);
+            }
+            return Ok(Flow::Continue);
+        }
+        if let Each(page) = step {
+            lab.view.set(PLACES.iter().position(|p| p.1 == *page).map(views::of_place));
+            let Some((left, on, has_picture)) = each.as_mut() else {
+                let all = w.pieces[..w.totals.listed].iter().rev().filter(|p| p.page() == *page);
+                let all: Vec<Item> = all.filter_map(|p| Some(Item { hash: p.hash, variant: *p.variants.first()? })).collect();
+                viper::log!("LAB each of {page}: {}", all.len());
+                each = Some((all, None, false));
+                return Ok(Flow::Continue);
+            };
+            let Some(i) = *on else {
+                let Some(i) = left.pop() else {
+                    (each, at, from) = (None, at + 1, now);
+                    return Ok(Flow::Continue);
+                };
+                let answer = d.wear(g, Pick::Piece(i), Mode::Smart);
+                if let Err(why) = &answer {
+                    viper::log!("LAB each {:08X} {page} REFUSED: {why}", i.hash);
+                } else {
+                    (*on, *has_picture, from) = (Some(i), false, now);
+                }
+                return Ok(Flow::Continue);
+            };
+            if *has_picture && now >= from + EACH_MS + PICTURE_MS {
+                (*on, from) = (None, now);
+            } else if !*has_picture && now >= from + EACH_MS {
+                let (all, drawn) = g.player().map(|p| fast::seen(&p)).unwrap_or_default();
+                let how = match (all.contains(&i.hash), drawn.contains(&i.hash)) {
+                    (true, true) => "ok",
+                    (true, false) => "NOT DRAWN",
+                    (false, true) => "drawn, not in the list",
+                    (false, false) => "OFF",
+                };
+                viper::log!("LAB each {:08X} style {:08X} {page} {how}", i.hash, i.variant);
+                viper::log!("PICTURE each-{:08x}", i.hash);
+                *has_picture = true;
             }
             return Ok(Flow::Continue);
         }
@@ -378,6 +532,10 @@ pub fn start(g: &Game<'_>, app: &App) {
             Be(lead) => {
                 wanted.clear();
                 let model = Model::from_hash(dress::LEADS[lead]);
+                if crate::people::model_now(g) == Some(model) {
+                    viper::log!("LAB is {}", crate::people::name_of(model));
+                    return Ok(Flow::Continue);
+                }
                 viper::log!("LAB be {}: {:?}", crate::people::name_of(model), app.people().turn_into(g, &d, model, app.keeper().kept()));
                 from = now + BODY_MS;
             }
@@ -466,7 +624,73 @@ pub fn start(g: &Game<'_>, app: &App) {
                 from = now + ms;
                 idle.set(from);
             }
-            Look(..) => {}
+            Hair(when) => {
+                let (on, drawn) = g.player().map(|p| fast::seen(&p)).unwrap_or_default();
+                let line = |h: &u32| format!("{h:08X} {}", if drawn.contains(h) { "drawn" } else { "NOT DRAWN" });
+                let all: Vec<String> = on.iter().filter(|h| is_hair(&w, **h)).map(line).collect();
+                viper::log!("LAB hair {when}: {}", all.join("; "));
+                viper::log!("PICTURE hair-{when}");
+            }
+            Lose(has_own) => {
+                let mut items = d.worn(g).items;
+                let hair: Vec<u32> = items.iter().map(|i| i.hash).filter(|h| is_hair(&w, *h)).collect();
+                if has_own {
+                    items.retain(|i| !hair.contains(&i.hash));
+                    let own = OWN_HAIR.iter().filter_map(|h| w.find(*h)).filter_map(|p| Some(Item { hash: p.hash, variant: *p.variants.first()? }));
+                    items.extend(own);
+                    viper::log!("LAB lose {hair:08X?}, own hair instead: {:?}", d.restore(g, items, "test"));
+                } else {
+                    let all: Vec<_> = g.player().map(|p| hair.iter().map(|h| p.take_off(*h)).collect()).unwrap_or_default();
+                    viper::log!("LAB lose {hair:08X?}: {all:?}");
+                }
+            }
+            Ink(name) => {
+                let who = crate::npcs::NPCS.iter().position(|n| n.1 == name).map_or(0, |i| i as u16);
+                let look = w.inked(who).and_then(|p| p.looks.first()).cloned().unwrap_or_default();
+                viper::log!("LAB tattoos of {name}, {} of them: {:?}", look.len(), d.wear(g, Pick::Ink(who, 0), Mode::Smart));
+                wanted.extend(look.iter().filter_map(|h| w.find(*h)).filter_map(|p| Some(Item { hash: p.hash, variant: *p.variants.first()? })));
+            }
+            Slide(slider, to) => {
+                app.body().clear(g, slider);
+                for _ in 0..to.unsigned_abs() / 5 {
+                    app.body().turn(g, slider, to > 0);
+                }
+                viper::log!("LAB {} to {to}: {:?}", crate::body::slider_name(slider), app.body().seen(g).map(|s| s.shape.at(slider)));
+            }
+            Shaped(n) => {
+                (0..n).for_each(|_| app.body().next_type(g, true));
+                viper::log!("LAB body {:?}", app.body().seen(g).map(|s| s.shape.type_name()));
+            }
+            OwnBody => app.body().reset(g),
+            Body(name) => {
+                lab.view.set(Some(WHOLE));
+                let now = app.body().values(g);
+                if body.is_empty() {
+                    body.clone_from(&now);
+                }
+                let other = |v: &&(u32, f32)| !body.iter().any(|b| b.0 == v.0 && (b.1 - v.1).abs() < 1e-3);
+                let all: Vec<String> = now.iter().filter(other).map(|v| format!("{:08X} {:.3}", v.0, v.1)).collect();
+                viper::log!("LAB body {name}: {} controls, not as at first: {} {}", now.len(), all.len(), all.join(", "));
+                viper::log!("PICTURE body-{name}");
+            }
+            Ask(ref act) => lab.ask.borrow_mut().push(act.clone()),
+            See(view) => lab.view.set(view),
+            Page(name) => {
+                let is_here = |p: &crate::wardrobe::Piece| p.page() == name;
+                let all = &w.pieces[..w.totals.listed];
+                if let (Some(from), Some(last)) = (all.iter().position(is_here), all.iter().rposition(is_here)) {
+                    let spot = Spot { from: from as u32, to: last as u32 + 1, depth: 2 };
+                    lab.ask.borrow_mut().push(Act::Open(Screen::List(spot, Filter::NONE)));
+                }
+            }
+            Shot(name) => viper::log!("PICTURE {name}"),
+            Mark => marked = d.worn(g).items.iter().map(|i| i.hash).collect(),
+            Same(when) => {
+                let now: Vec<u32> = d.worn(g).items.iter().map(|i| i.hash).collect();
+                let without = |all: &[u32], other: &[u32]| -> Vec<u32> { all.iter().copied().filter(|h| !other.contains(h)).collect() };
+                viper::log!("LAB {when}: {} of {} pieces on, gone {:08X?}, new {:08X?}", now.len(), marked.len(), without(&marked, &now), without(&now, &marked));
+            }
+            Look(..) | Each(_) => {}
         }
         Ok(Flow::Continue)
     });

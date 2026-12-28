@@ -9,19 +9,19 @@ import flash.geom.Matrix;
  * fills, which every movie of this game gets along with.
  */
 class Paint {
-	public static inline var TEXT = 0xF7F4FF;
-	public static inline var SOFT = 0xD9D3EE;
-	public static inline var MUTED = 0xA9A2C6;
+	public static inline var TEXT = 0xFFFFFF;
+	public static inline var SOFT = 0xE4E4EC;
+	public static inline var MUTED = 0xC2C3CC;
 	/** Text on the highlight. */
-	public static inline var INK = 0x1B1036;
-	public static inline var PINK = 0xFF5FB4;
-	public static inline var VIOLET = 0x8B5CF6;
-	public static inline var MINT = 0x7DF0B4;
-	public static inline var GOLD = 0xFFD166;
-	static inline var NIGHT = 0x120A30;
+	public static inline var INK = 0x0B0B12;
+	public static inline var PINK = 0xFFFFFF;
+	public static inline var VIOLET = 0xC9CCD3;
+	public static inline var MINT = 0x72F0AA;
+	public static inline var GOLD = 0xFFD60A;
+	static inline var NIGHT = 0x0E0F16;
 
 	/** The colors of a soap bubble, from left to right. */
-	static var HOLO:Array<UInt> = [0xA8F0FF, 0xB9A7FF, 0xFF9BE0, 0xFFD6A8];
+	static var HOLO:Array<UInt> = [0xFFFFFF, 0xD5D8DE, 0xEDEFF2, 0xFFFFFF];
 	static var EVEN = [0, 85, 170, 255];
 	static var FULL = [1.0, 1.0, 1.0, 1.0];
 
@@ -122,25 +122,45 @@ class Paint {
 		return Std.int(from + (to - from) * t + 0.5) << at;
 	}
 
-	/** A button of colored gel. */
+	/** A tile of clear glass, like a home screen icon. The color is left out. */
 	public static function gel(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, color:Int) {
-		pour(g, x, y, w, h, [mix(color, 0xFFFFFF, 0.30), color, mix(color, NIGHT, 0.16), mix(color, 0xFFFFFF, 0.24)], FULL, [0, 120, 140, 255], true);
-		shape(g, x, y, w, h, r);
-		blend(g, x + 2, y + 1.5, w - 4, h * 0.44, Math.min(r - 1.5, h * 0.22), 0xFFFFFF, 0.55, 0xFFFFFF, 0.10, true);
-		rim(g, x, y, w, h, r, 1.2, 0.60, 0.16);
+		blend(g, x, y, w, h, r, 0xFFFFFF, 0.28, 0xFFFFFF, 0.12, true);
+		shine(g, x + 1, y + 1, w - 2, h - 2, r - 1, 3, 0.22);
+		shine(g, x, y, w, h, r, 1.2, 0.90);
 	}
 
-	/** The colors of a picture on a button: from light to dark, and its shadow. */
+	/** The colors of a picture on a button: white, with soft gray for its depth. */
 	public static function tones(color:Int):Array<Int> {
-		return [0xFFFFFF, mix(0xFFFFFF, color, 0.17), mix(0xFFFFFF, color, 0.44), mix(color, NIGHT, 0.30), mix(color, NIGHT, 0.72), mix(color, NIGHT, 0.60)];
+		return [0xFFFFFF, 0xF4F5F7, 0xDDE0E5, 0xA6AAB2, 0x4A4D55, 0x6A6E77];
 	}
 
-	/** The glass every panel is made of. */
+	/** Light caught on two opposite corners of a piece of glass. */
+	public static function shine(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, t:Float, a:Float) {
+		var m = new Matrix();
+		m.createGradientBox(w, h, 0.7854, x, y);
+		g.beginGradientFill(GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF], [a, a * 0.22, a * 0.06, a * 0.18, a * 0.8], [0, 55, 128, 200, 255], m);
+		ring(g, x, y, w, h, r, t);
+	}
+
+	/** Clear glass: the game shows through, with a dark edge and a bright rim around it. */
 	public static function glass(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float) {
-		box(g, x - 3, y - 2, w + 6, h + 8, r + 3, 0x05030D, 0.28);
-		blend(g, x, y, w, h, r, 0x221A44, 0.95, 0x0B0817, 0.96, true);
-		blend(g, x + 2, y + 2, w - 4, Math.min(130, h * 0.5), r - 2, 0xB98CFF, 0.16, 0xFF7AD0, 0, true);
-		holoEdge(g, x, y, w, h, r, 1.6, 0.62);
+		for (i in 0...4) box(g, x - 3 * i - 2, y - 2 * i, w + 6 * i + 4, h + 5 * i + 6, r + 3 * i, 0x000000, 0.045);
+		// Neutral smoked glass: dark enough to read on, with frost that is lighter at the top.
+		box(g, x, y, w, h, r, 0x24262A, 0.66);
+		blend(g, x, y, w, h, r, 0xFFFFFF, 0.15, 0xFFFFFF, 0.04, true);
+		edge(g, x, y, w, h, r, 7, 0xFFFFFF, 0.035);
+		shine(g, x + 1, y + 1, w - 2, h - 2, r - 1, 9, 0.11);
+		shine(g, x + 1, y + 1, w - 2, h - 2, r - 1, 3.5, 0.20);
+		shine(g, x, y, w, h, r, 1.4, 0.95);
+		edge(g, x, y, w, h, r, 1, 0xFFFFFF, 0.22);
+	}
+
+	/** A drop of glass over the chosen thing. */
+	public static function lens(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float) {
+		box(g, x - 2, y + 2, w + 4, h + 2, r + 2, 0x000000, 0.16);
+		blend(g, x, y, w, h, r, 0xFFFFFF, 0.30, 0xFFFFFF, 0.16, true);
+		shine(g, x + 1, y + 1, w - 2, h - 2, r - 1, 5, 0.26);
+		shine(g, x, y, w, h, r, 1.5, 1);
 	}
 
 	/** The sign of something that is worn. */

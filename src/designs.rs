@@ -8,11 +8,14 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use crate::brands::BRANDS;
 use crate::kinds::PLACES;
 use crate::names::{self, Word};
 use crate::wardrobe::Who;
 
 const TEXT: &str = include_str!("designs.txt");
+/// The brands of what has no name, see `tools/make_made_by.py`.
+const MADE_BY: &str = include_str!("made_by.txt");
 
 /// A family of colors, an index in [`TINTS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,6 +87,7 @@ struct Design {
     name: &'static str,
     who: Who,
     brand: Option<u8>,
+    is_shape: bool,
 }
 
 struct Color {
@@ -111,6 +115,8 @@ pub struct Own {
     /// Empty if the game has no name for it.
     pub color: &'static str,
     pub tint: Option<Tint>,
+    /// Whether everything of its shape is this design. Not if the name comes from what is printed on it.
+    pub is_shape: bool,
 }
 
 /// The page some words lead to.
@@ -127,6 +133,7 @@ pub struct Designs {
     places: BTreeMap<&'static str, Vec<Page>>,
     designs: Vec<Design>,
     pieces: BTreeMap<u32, Color>,
+    made_by: BTreeMap<u32, u8>,
 }
 
 impl Designs {
@@ -146,29 +153,42 @@ impl Designs {
                 continue;
             }
             let (who, brand) = parts.next().and_then(|of| of.split_at_checked(1)).unwrap_or_default();
-            let who = match who {
-                "m" => Who::Man,
-                "w" => Who::Woman,
-                "a" => Who::Anyone,
+            let (who, is_shape) = match who {
+                "m" => (Who::Man, true),
+                "w" => (Who::Woman, true),
+                "a" => (Who::Anyone, true),
+                "M" => (Who::Man, false),
+                "W" => (Who::Woman, false),
+                "A" => (Who::Anyone, false),
                 _ => continue,
             };
             let Some(name) = parts.next() else { continue };
             let design = out.designs.len() as u16;
-            out.designs.push(Design { place, page, name, who, brand: brand.parse().ok() });
+            out.designs.push(Design { place, page, name, who, brand: brand.parse().ok(), is_shape });
             for (nth, color) in (0..).zip(parts) {
                 let (Some(hash), Some(letter)) = (color.get(..8), color.as_bytes().get(8)) else { continue };
                 let Ok(hash) = u32::from_str_radix(hash, 16) else { continue };
                 out.pieces.insert(hash, Color { design, nth, name: &color[9..], tint: Tint::of_letter(*letter) });
             }
         }
+        for (name, pieces) in MADE_BY.lines().filter_map(|l| l.split_once('|')) {
+            let Some(brand) = BRANDS.iter().position(|b| b.0 == name) else { continue };
+            let hashes = (0..pieces.len() / 8).filter_map(|i| u32::from_str_radix(pieces.get(i * 8..i * 8 + 8)?, 16).ok());
+            out.made_by.extend(hashes.map(|hash| (hash, brand as u8)));
+        }
         out
+    }
+
+    /// The brand of a piece without a name, if a graphic on it says one.
+    pub fn made_by(&self, hash: u32) -> Option<u8> {
+        self.made_by.get(&hash).copied()
     }
 
     pub fn find(&self, hash: u32) -> Option<Own> {
         let c = self.pieces.get(&hash)?;
         let d = &self.designs[usize::from(c.design)];
         let (name, who, brand, place, page) = (d.name, d.who, d.brand, d.place, d.page);
-        Some(Own { design: c.design, nth: c.nth, name, who, brand, place, page, color: c.name, tint: c.tint })
+        Some(Own { design: c.design, nth: c.nth, name, who, brand, place, page, color: c.name, tint: c.tint, is_shape: d.is_shape })
     }
 
     /// Where a page is among those of its place; the ones the table doesn't have come after them.
@@ -227,7 +247,6 @@ impl Designs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brands::BRANDS;
     use crate::pages::LABEL_MAX;
     use crate::words::WORDS;
 

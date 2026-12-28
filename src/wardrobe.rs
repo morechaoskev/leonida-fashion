@@ -17,24 +17,29 @@ use crate::designs::{Designs, Own, Tint};
 use crate::fit::Pairs;
 use crate::icons::{self, Icon};
 use crate::kinds::{self, OTHER, PLACES};
+use crate::cuts::{self, Cuts};
+use crate::known::Known;
 use crate::layers::{Area, Mode};
 use crate::models::{Build, Models, Shape};
 use crate::names::{self, Word};
+use crate::npcs::NPCS;
+use crate::owners;
 use crate::search::{self, BY_CATEGORY};
 use crate::sets::{Index, Source, Wearer};
 use crate::shelves::{self, Shelf, Slot, STEP};
+use crate::tattoos::{self, Inked};
 use crate::words;
 
 /// Bare body parts some ready-made outfits have; the wardrobe never lists or wears them.
 const NAKED: [u32; 7] = [0x2A7A_13A4, 0xC8BC_4E01, 0x560B_FB65, 0xDC6B_933B, 0x8C8F_5410, 0xCEAA_17C8, 0x0458_B227];
 /// The page of pieces nothing is known about, next to pages that say something.
 const OTHERS: &str = "Others";
-/// The page of the main characters' pieces where none of them has a page of its own.
-const THEIRS: &str = "For Jason & Lucia";
 /// The color of all skin; the wardrobe has it on a page of its own.
 pub const SKIN_TONE: u32 = 0x2B7F_9BC8;
 /// Sorts after every word.
 const LAST: &str = "\u{10FFFF}";
+/// The most letters of a name that says whose the piece is: a menu row has room for that many.
+const SIGNED: usize = 33;
 
 /// Who a piece is made for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,11 +99,11 @@ pub enum Group {
 }
 
 impl Group {
-    /// The page all of its pieces of one place are on; the main characters' are right there.
+    /// The page all of its pieces of one place are on. It is one store: what NPCs wear is right there,
+    /// next to what the main characters can buy.
     fn page(self) -> Option<&'static str> {
         match self {
-            Group::Own => None,
-            Group::Npc => Some("From NPCs"),
+            Group::Own | Group::Npc => None,
             Group::Big => Some("For big bodies"),
             Group::Child => Some("For children"),
         }
@@ -183,9 +188,9 @@ pub struct Piece {
     row: Option<(u32, u32)>,
     /// Whether that is a design the main characters' wardrobe has.
     own: bool,
-    /// Whether the row has the same thing in the same color already. The menu shows that one; this one
-    /// counts when it is worn, and its hash finds it.
-    pub is_repeat: bool,
+    /// Whether it is only what others are made from. The menu leaves it out, but it counts when it is
+    /// worn, and its hash finds it.
+    pub is_base: bool,
     /// What the game calls its color, empty if it doesn't.
     pub color: Cow<'static, str>,
     pub tint: Option<Tint>,
@@ -193,6 +198,8 @@ pub struct Piece {
     /// Hair, tattoos, makeup, skin: it stays on when the clothes change.
     pub body: bool,
     pub who: Who,
+    /// Whether the main characters' wardrobe has the same for the other one of them.
+    has_twin: bool,
     /// The first one is the default.
     pub variants: Vec<u32>,
     /// The NPC clothing set it comes with (an index in `sources`), if it is one of those.
@@ -262,7 +269,7 @@ impl Piece {
     pub fn path(&self) -> String {
         let Some(place) = self.place.map(|p| &PLACES[p]) else { return String::new() };
         let mut out = place.1.replace(STEP, " \u{203A} ");
-        if let Some(page) = self.page.filter(|p| *p != THEIRS) {
+        if let Some(page) = self.page {
             out += " \u{203A} ";
             out += &names::capital(page);
         }
@@ -270,9 +277,19 @@ impl Piece {
     }
 
     /// Whether both are colors of one design or shape, next to each other in the menu.
-    fn is_color_of(&self, other: &Piece) -> bool {
+    pub fn is_color_of(&self, other: &Piece) -> bool {
         let same = self.row.zip(other.row).is_some_and(|(a, b)| a.0 == b.0);
         same && self.place.map(first_place) == other.place.map(first_place)
+    }
+
+    /// Who can wear it, as opposed to who it was made for. If the other one has their own version of it,
+    /// that is the one that fits.
+    fn wearer(&self) -> Who {
+        if self.place.is_some_and(is_shared) && !self.has_twin {
+            Who::Anyone
+        } else {
+            self.who
+        }
     }
 
     /// Whether the menu has it. Heads, skin and children's clothes are left out.
@@ -349,7 +366,6 @@ impl Branch {
     pub fn icon(&self, first: &Piece) -> Icon {
         let page = first.page.filter(|p| *p == self.label).unwrap_or("");
         match (self.group, first.place) {
-            (Some(Group::Npc), _) => Icon::Art("people", 6),
             (Some(Group::Big | Group::Child), _) => Icon::Art("person", 5),
             (_, Some(place)) => icons::of_page(place, page, &self.label),
             _ => Icon::None,
@@ -375,8 +391,8 @@ fn grow(pieces: &[Piece], spot: Spot, tree: &mut Vec<Branch>) {
         let mut rows = [[0; 3]; 3];
         for design in part.chunk_by(Piece::is_color_of) {
             // It is there from the first group on that has a color of it.
-            let group = design.iter().filter(|p| !p.is_repeat).map(Piece::whose).min().unwrap_or(design[0].group);
-            rows[group as usize][design[0].who as usize] += 1;
+            let Some(group) = design.iter().filter(|p| !p.is_base).map(Piece::whose).min() else { continue };
+            rows[group as usize][design[0].wearer() as usize] += 1;
         }
         let group = Some(part[0].group).filter(|g| g.page() == Some(label));
         tree.push(Branch { label: names::capital(label), spot: below, group, rows });
@@ -395,7 +411,7 @@ pub struct Totals {
     pub groups: [usize; 3],
     /// Pieces the game lists with a model nothing is known about.
     pub strange: usize,
-    /// Of the listed ones, how many are the same as another one, see [`Piece::is_repeat`].
+    /// How many of them are left out all the same, see [`Piece::is_base`].
     pub repeats: usize,
     /// How many rows the rest is.
     pub rows: usize,
@@ -419,44 +435,66 @@ pub struct Wardrobe {
     style_names: BTreeMap<u32, String>,
     /// The places whose pieces the game's outfits and NPCs wear together.
     pub pairs: Pairs,
+    /// Whose tattoos are whose.
+    pub inked: Vec<Inked>,
     pub totals: Totals,
 }
 
 /// Sorts and names everything. `shown` is the name the game shows for a hash, if it has one.
 pub fn build(found: Found, index: Index, shown: impl Fn(u32) -> Option<String>) -> Wardrobe {
-    let (designs, models) = (Designs::read(), Models::read());
+    let (designs, models, known, cuts) = (Designs::read(), Models::read(), Known::read(), Cuts::read());
+    let owners: Vec<Option<&str>> = index.sources.iter().map(|s| owners::name(s.model.hash())).collect();
+    let owner = |from: Option<u16>| from.and_then(|i| owners.get(usize::from(i)).copied()).flatten();
     let worn_by = |from: Option<u16>| from.and_then(|i| index.wearers.get(usize::from(i)).copied()).unwrap_or_default();
     let source: BTreeMap<u32, u16> = index.pieces.iter().map(|(s, r)| (r.hash, *s)).collect();
     let live: BTreeSet<u32> = found.pieces.iter().map(|p| p.hash).collect();
     let mut pieces: Vec<Piece> = Vec::with_capacity(found.pieces.len() + index.pieces.len());
     let mut facts: Vec<Facts> = Vec::with_capacity(pieces.capacity());
     let mut strange = 0;
-    let mut add = |(piece, about): (Piece, Facts)| {
-        pieces.push(piece);
+    let mut add = |raw: Raw, from: Option<u16>, name: Option<String>, shape: Option<Shape>| {
+        let (is_base, cut) = (known.is_left_out(raw.hash), cuts.find(raw.model));
+        let (mut piece, about) = piece(raw, (from, worn_by(from)), name, shape, &designs);
+        piece.haystack = format!("{} {}", piece.haystack, cut.trim_start_matches(cuts::WHOLE));
+        let about = Facts { cut, has_owner: owner(from).is_some(), ..about };
+        pieces.push(Piece { is_base: is_base && !piece.own, ..piece });
         facts.push(about);
     };
+    let mut styles: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for raw in found.pieces {
-        let (from, name, shape) = (source.get(&raw.hash).copied(), shown(raw.hash), models.find(raw.model, raw.hash));
+        // What comes with an NPC is always listed by what was written down about it. Else it would go to
+        // another row and get another name as soon as its set is loaded, which is when it is put on.
+        if source.contains_key(&raw.hash) {
+            styles.insert(raw.hash, raw.variants);
+            continue;
+        }
+        let (name, shape) = (shown(raw.hash), models.find(raw.model, raw.hash));
         strange += usize::from(raw.model != 0 && shape.is_none());
-        add(piece(raw, (from, worn_by(from)), name, shape, &designs));
+        add(raw, None, name, shape);
     }
-    for (from, raw) in index.pieces.iter().filter(|(_, r)| !live.contains(&r.hash)) {
+    for (from, raw) in &index.pieces {
+        let mut raw = raw.clone();
+        let name = known.complete(&mut raw).map(String::from);
         let shape = models.find(raw.model, raw.hash);
-        add(piece(raw.clone(), (Some(*from), worn_by(Some(*from))), None, shape, &designs));
+        add(raw, Some(*from), name, shape);
     }
     rows(&mut pieces, &facts, &designs);
     drop(facts);
-
-    // Where none of the main characters' pieces has a page, "Others" would say nothing.
-    let has_pages: BTreeSet<usize> =
-        pieces.iter().filter(|p| p.group == Group::Own && p.page.is_some()).filter_map(|p| p.place.map(first_place)).collect();
-    for p in pieces.iter_mut().filter(|p| p.group == Group::Own && p.page.is_none()) {
-        if p.place.is_some_and(|place| !has_pages.contains(&first_place(place))) {
-            p.page = Some(THEIRS);
+    twins(&mut pieces);
+    // Only the styles are better known now.
+    for p in &mut pieces {
+        if let Some(styles) = styles.remove(&p.hash) {
+            p.variants = styles;
         }
     }
-    for p in &mut pieces {
+
+    let whose: Vec<Option<&str>> = pieces.iter().map(|p| owner(p.source.filter(|_| p.group == Group::Npc))).collect();
+    sign(&mut pieces, &whose);
+    for (p, owner) in pieces.iter_mut().zip(whose) {
         p.haystack = haystack(p);
+        // Whatever else they wear is found by their name, too.
+        if let Some(owner) = owner {
+            p.haystack = format!("{} {}", p.haystack, owner.to_lowercase());
+        }
     }
 
     let listed = pieces.iter().filter(|p| p.is_in_menu()).count();
@@ -466,8 +504,9 @@ pub fn build(found: Found, index: Index, shown: impl Fn(u32) -> Option<String>) 
         let order = designs.order(p.page(), p.page.unwrap_or(LAST));
         let page = p.page.unwrap_or(LAST).to_lowercase();
         let name = p.label.trim_end_matches(|c: char| c.is_ascii_digit()).to_string();
-        // The designs of the main characters come first. Numbers count up with the rows.
-        ((!p.is_in_menu(), place, p.group, order, page), !p.own, name, p.row, p.hash)
+        // What has a name of its own comes first, then what somebody's name is on. Numbers count up with
+        // the rows. Only what fits nobody else is on pages of its own.
+        ((!p.is_in_menu(), place, p.group >= Group::Big, order, page), (!p.own, !p.label.contains(": ")), name, p.row, p.hash)
     });
 
     let by_hash = pieces.iter().enumerate().map(|(i, p)| (p.hash, i as u32)).collect();
@@ -478,13 +517,21 @@ pub fn build(found: Found, index: Index, shown: impl Fn(u32) -> Option<String>) 
     w.outfits = found.outfits.into_iter().filter_map(|o| w.outfit(o, &shown)).collect();
     w.outfits.sort_by(|a, b| (a.group, &a.label, a.hash).cmp(&(b.group, &b.label, b.hash)));
     w.pairs = w.worn_together();
+    w.inked = tattoos::read(|h| w.find(h).is_some_and(|p| p.shelf() == Some(Shelf::Tattoos)));
+    // The names of who has them find tattoos, too.
+    for p in &w.inked {
+        let Some(name) = owners::name(NPCS[usize::from(p.who)].0) else { continue };
+        for i in p.all.iter().filter_map(|h| w.by_hash.get(h)) {
+            w.pieces[*i as usize].haystack += &format!(" {}", name.to_lowercase());
+        }
+    }
     let mut groups = [0; 3];
     w.pieces[..listed].iter().for_each(|p| groups[p.whose() as usize] += 1);
     w.totals = Totals {
         listed,
         live: w.pieces[..listed].iter().filter(|p| live.contains(&p.hash)).count(),
         groups,
-        repeats: w.pieces[..listed].iter().filter(|p| p.is_repeat).count(),
+        repeats: w.pieces[..listed].iter().filter(|p| p.is_base).count(),
         rows: 0,
         strange,
         left_out: w.pieces.len() - listed,
@@ -494,6 +541,17 @@ pub fn build(found: Found, index: Index, shown: impl Fn(u32) -> Option<String>) 
     w
 }
 
+/// Finds what the main characters' wardrobe has once for him and once for her.
+fn twins(pieces: &mut [Piece]) {
+    let key = |p: &Piece| (p.place.map(first_place), p.page, p.label.clone());
+    let own = |p: &&Piece, who| p.own && p.who == who && p.place.is_some_and(is_shared);
+    let [his, hers] = [Who::Man, Who::Woman].map(|who| pieces.iter().filter(|p| own(p, who)).map(key).collect::<BTreeSet<_>>());
+    for p in pieces.iter_mut().filter(|p| p.own) {
+        let k = key(p);
+        p.has_twin = his.contains(&k) && hers.contains(&k);
+    }
+}
+
 /// The first place with this place's category and path: two kinds can share one page.
 fn first_place(place: usize) -> usize {
     let (shelf, path) = (PLACES[place].0, PLACES[place].1);
@@ -501,9 +559,16 @@ fn first_place(place: usize) -> usize {
     (0..=place).rev().take_while(|&i| PLACES[i].0 == shelf && PLACES[i].1 == path).last().unwrap_or(place)
 }
 
+/// The bags and phone cases the game keeps for loot. It never draws any of them on somebody (tried with all
+/// twelve bags), so the menu leaves them out.
+const LOOT: &str = "Stash bags";
+
 /// Where a piece goes: by its kind, or else by its design or its name.
 fn place_of(raw: &Raw, own: Option<Own>) -> Option<usize> {
     let by_kind = kinds::find(raw.kind).map(|k| k.1);
+    if by_kind.is_some_and(|k| PLACES[k].1 == LOOT) {
+        return None;
+    }
     let by_design = own.and_then(|o| o.place);
     match (by_kind, by_design) {
         // A sleeveless T-shirt that the wardrobe has with the tank tops. Two things that take the same
@@ -523,6 +588,11 @@ fn place_of(raw: &Raw, own: Option<Own>) -> Option<usize> {
 fn is_shaped(place: usize) -> bool {
     use Shelf::{Bottoms, Dresses, Footwear, Outerwear, Tops, Underwear};
     matches!(PLACES[place].0, Tops | Outerwear | Bottoms | Dresses | Underwear | Footwear)
+}
+
+/// Whether both main characters can wear it, whoever it was made for: it doesn't lie on the body.
+fn is_shared(place: usize) -> bool {
+    matches!(PLACES[place].0, Shelf::Jewelry | Shelf::Eyewear | Shelf::Headwear | Shelf::Bags)
 }
 
 /// Whether it is only a picture on the skin. That looks the same on everybody, and nearly all of it
@@ -562,7 +632,47 @@ fn page_of(designs: &Designs, place: usize, own: Option<Own>, shape: Option<Shap
 struct Facts {
     words: Vec<Word>,
     model: u64,
-    print: u32,
+    /// See `cuts.rs`.
+    cut: &'static str,
+    /// Whether somebody in particular wears it.
+    has_owner: bool,
+    /// Whether others of its shape are something else, see [`Own::is_shape`].
+    is_only_it: bool,
+}
+
+/// Whether the name of a piece in this place says whose it is.
+fn is_signed(place: usize) -> bool {
+    matches!(PLACES[place].0, Shelf::Jewelry | Shelf::Tattoos)
+}
+
+/// Says whose the jewelry is: "Kodak Black: Big pendant necklace" says more than a number does. What
+/// somebody has more than one of gets numbers of its own.
+fn sign(pieces: &mut [Piece], whose: &[Option<&str>]) {
+    type Rows = BTreeMap<Option<u32>, Vec<usize>>;
+    let mut of: BTreeMap<(Option<usize>, String), Rows> = BTreeMap::new();
+    // The ones that need a number have less room for the rest.
+    for room in [SIGNED, SIGNED - 2] {
+        let several: BTreeSet<usize> = of.iter().filter(|(_, rows)| rows.len() > 1).flat_map(|(_, rows)| rows.values().flatten().copied()).collect();
+        of.retain(|_, rows| rows.len() == 1);
+        for (i, p) in pieces.iter().enumerate().filter(|(i, p)| !p.own && p.place.is_some_and(is_signed) && (room == SIGNED || several.contains(i))) {
+            if let Some(name) = whose[i].and_then(|owner| signed(owner, names::unnumbered(&p.label), room)) {
+                of.entry((p.place.map(first_place), name)).or_default().entry(p.row.map(|r| r.0)).or_default().push(i);
+            }
+        }
+    }
+    for ((_, name), rows) in of {
+        let is_one = rows.len() == 1;
+        for (nth, i) in (1..).zip(rows.into_values()).flat_map(|(nth, row)| row.into_iter().map(move |i| (nth, i))) {
+            pieces[i].label = if is_one { name.clone() } else { format!("{name} {nth}") };
+        }
+    }
+}
+
+/// The name of somebody's piece in as many words as there is room for.
+fn signed(owner: &str, label: &str, room: usize) -> Option<String> {
+    let last = label.rsplit(' ').next().unwrap_or(label);
+    let name = [label, last].into_iter().map(|what| format!("{owner}: {}", names::capital(what)));
+    name.into_iter().find(|n| n.chars().count() <= room)
 }
 
 fn piece(
@@ -577,7 +687,7 @@ fn piece(
     let is_mixed_up = |o: &Own| kind_of.zip(o.place).is_some_and(|(k, d)| is_shaped(d) && PLACES[k].0 == Shelf::Headwear);
     let own = designs.find(raw.hash).filter(|o| !is_mixed_up(o));
     let place = place_of(&raw, own);
-    let Raw { hash, name, variants, kind, body, look, model, print } = raw;
+    let Raw { hash, name, variants, kind, body, look, model, .. } = raw;
     let one = place.map_or("", |p| PLACES[p].2);
     let mut words: Vec<Word> = look.iter().filter_map(|h| words::find(*h)).collect();
     // The style some names have: `TSHIRTPOLO`.
@@ -627,19 +737,20 @@ fn piece(
         page: place.and_then(|place| page_of(designs, place, own, shape, &words)),
         group,
         by_npcs: group != Group::Own,
-        brand: own.and_then(|o| o.brand),
+        brand: own.map_or_else(|| designs.made_by(hash), |o| o.brand),
         row: own.map(|o| (o.design.into(), o.nth.into())),
         own: own.is_some(),
-        is_repeat: false,
+        is_base: false,
         color: own.map_or_else(|| shown.unwrap_or_default().into(), |o| o.color.into()),
         tint,
         kind,
         body,
         who,
+        has_twin: false,
         variants,
         source,
     };
-    (piece, Facts { words, model, print })
+    (piece, Facts { words, model, cut: "", has_owner: false, is_only_it: own.is_some_and(|o| !o.is_shape) })
 }
 
 /// What the pieces of one row have in common.
@@ -649,8 +760,6 @@ enum Same {
     Shape(u64),
     /// Only the page and the name, for what has no model: colors of hair, nails.
     Name(&'static str, String),
-    /// It is one thing, and the game has no more than its colors: the bags for loot.
-    Page,
     /// It is a row by itself.
     Hash(u32),
 }
@@ -663,7 +772,7 @@ const MORE: u32 = 10_000;
 /// the same shape is one row, with each color once.
 fn rows(pieces: &mut [Piece], facts: &[Facts], designs: &Designs) {
     let mut designs_of: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
-    for (i, f) in facts.iter().enumerate().filter(|(i, f)| f.model != 0 && pieces[*i].own) {
+    for (i, f) in facts.iter().enumerate().filter(|(i, f)| f.model != 0 && pieces[*i].own && !f.is_only_it) {
         designs_of.entry(f.model).or_default().push(i);
     }
     let mut same: BTreeMap<(usize, Same), Vec<usize>> = BTreeMap::new();
@@ -671,7 +780,7 @@ fn rows(pieces: &mut [Piece], facts: &[Facts], designs: &Designs) {
         let Some(place) = pieces[i].place.filter(|_| !pieces[i].own) else { continue };
         let theirs = designs_of.get(&facts[i].model).and_then(|t| pieces[t[0]].place);
         // A sleeveless T-shirt that the wardrobe has with the tank tops (see `place_of`).
-        let is_one_slot = |t: &usize| PLACES[*t].3 == PLACES[place].3 && !matches!(PLACES[*t].3, Slot::One | Slot::Many);
+        let is_one_slot = |t: &usize| PLACES[*t].3 == PLACES[place].3 && !matches!(PLACES[*t].3, Slot::One | Slot::Many | Slot::Ink | Slot::AllInk);
         let place = theirs.filter(is_one_slot).unwrap_or(place);
         let p = &mut pieces[i];
         p.place = Some(place);
@@ -682,7 +791,6 @@ fn rows(pieces: &mut [Piece], facts: &[Facts], designs: &Designs) {
             Shelf::Makeup | Shelf::Nails => by_name(p),
             _ if facts[i].model != 0 => Same::Shape(facts[i].model),
             _ if PLACES[place].1.ends_with(" colors") => by_name(p),
-            _ if PLACES[place].1 == "Loot bags" => Same::Page,
             _ => Same::Hash(p.hash),
         };
         same.entry((first_place(place), key)).or_default().push(i);
@@ -690,9 +798,8 @@ fn rows(pieces: &mut [Piece], facts: &[Facts], designs: &Designs) {
 
     let mut new: Vec<Vec<usize>> = Vec::new();
     for ((place, key), mut row) in same {
-        if let Same::Shape(_) | Same::Page = key {
+        if let Same::Shape(model) = key {
             let here = |t: &&usize| pieces[**t].place.map(first_place) == Some(place);
-            let model = if let Same::Shape(model) = key { model } else { 0 };
             let theirs: Vec<usize> = designs_of.get(&model).into_iter().flatten().filter(here).copied().collect();
             row = join(pieces, facts, &theirs, row);
             if row.is_empty() {
@@ -758,56 +865,61 @@ fn join(pieces: &mut [Piece], facts: &[Facts], theirs: &[usize], row: Vec<usize>
     if is_one {
         rest.iter().for_each(|&i| add(i, first, 0));
     }
-    again.iter().for_each(|&(i, t)| add(i, t, 2 * MORE as usize));
-    for (i, _) in again {
-        pieces[i].is_repeat = true;
-    }
+    again.iter().for_each(|&(i, t)| add(i, t, 0));
     if !is_one {
+        let mut of: BTreeMap<Option<(u32, u32)>, Vec<usize>> = BTreeMap::new();
+        again.iter().for_each(|&(i, _)| of.entry(pieces[i].row).or_default().push(i));
+        for mut more in of.into_values() {
+            number(pieces, facts, &mut more, &named);
+        }
         return rest;
     }
-    colors(pieces, facts, &mut rest, named.into_keys().collect());
-    for (nth, &i) in rest.iter().enumerate() {
-        pieces[i].row = pieces[i].row.map(|r| (r.0, r.1 + nth as u32));
-    }
+    rest.extend(again.iter().map(|a| a.0));
+    number(pieces, facts, &mut rest, &named);
     Vec::new()
 }
 
-/// Names the colors of a row and sorts them, the ones it has already (or that are `taken`) last.
+/// Names the colors a design gets in addition to its own, and puts them after those.
+fn number(pieces: &mut [Piece], facts: &[Facts], more: &mut [usize], named: &BTreeMap<String, usize>) {
+    colors(pieces, facts, more, named.keys().cloned().collect());
+    for (nth, &i) in more.iter().enumerate() {
+        pieces[i].row = pieces[i].row.map(|r| (r.0, r.1 + nth as u32));
+    }
+}
+
+/// Names the colors of a row and sorts them, what is left out last. Two of one color get numbers, also
+/// if one of them is among the colors the row has already (`taken`).
 fn colors(pieces: &mut [Piece], facts: &[Facts], row: &mut [usize], taken: BTreeSet<String>) {
-    // Named by the game first, then what is always loaded, then what comes in more styles.
     let is_named = |p: &Piece| !p.color.is_empty();
+    // The numbers don't depend on what is loaded: what always is comes first, then all from the list.
     row.sort_by_key(|i| {
         let p = &pieces[*i];
-        (!is_named(p), p.source.is_some(), Reverse(p.variants.len()), p.hash)
+        (p.is_base, !is_named(p), p.source.is_some(), p.hash)
     });
-    let has_names = !taken.is_empty() || row.first().is_some_and(|i| is_named(&pieces[*i]));
-    let mut seen: BTreeSet<(String, u32)> = taken.into_iter().map(|name| (name, 0)).collect();
-    let mut tints: BTreeSet<(Option<Tint>, u32)> = BTreeSet::new();
-    let mut last: BTreeMap<String, u32> = BTreeMap::new();
+    let mut last: BTreeMap<String, u32> = taken.into_iter().map(|name| (name, 1)).collect();
+    let mut order: BTreeMap<usize, (bool, String, u32)> = BTreeMap::new();
     for &i in row.iter() {
-        let (p, print) = (&mut pieces[i], facts[i].print);
+        let p = &mut pieces[i];
+        let is_named = is_named(p);
         let name = match names::unnumbered(&p.color) {
             "" => names::colors(&facts[i].words),
             // The number is all there is.
             "Style" => p.color.to_string(),
             name => names::clip(name, COLOR_MAX),
         };
-        if is_named(p) {
+        if is_named {
             p.tint = Tint::of_name(&name).or(p.tint);
         }
-        // What has no name is mostly what the others are made from.
-        let is_known = !is_named(p) && has_names && (p.tint.is_none() || tints.contains(&(p.tint, print)));
-        p.is_repeat = is_known || !seen.insert((name.to_lowercase(), print));
-        if !p.is_repeat {
-            tints.insert((p.tint, print));
-            let n = last.entry(name.clone()).or_default();
-            *n += 1;
-            p.color = if *n > 1 && !name.is_empty() { format!("{name} {n}").into() } else { name.into() };
-        }
+        let n = last.entry(name.to_lowercase()).or_default();
+        *n += u32::from(!p.is_base);
+        p.color = if *n > 1 && !name.is_empty() && !p.is_base { format!("{name} {n}").into() } else { name.clone().into() };
+        // What has no name comes after what has one.
+        order.insert(i, (!is_named, name, *n));
     }
     row.sort_by_cached_key(|i| {
         let p = &pieces[*i];
-        (p.is_repeat, p.tint.is_none(), p.tint, p.color.clone(), p.hash)
+        let (is_nameless, name, n) = &order[i];
+        (p.is_base, *is_nameless, p.tint.is_none(), p.tint, name.clone(), *n, p.hash)
     });
 }
 
@@ -845,7 +957,7 @@ fn describe(pieces: &mut [Piece], facts: &[Facts], row: &[usize], theirs: &[usiz
     let page = most(row.iter().filter_map(of_page)).or_else(|| most(theirs.iter().filter_map(of_page))).map(|p| p.1);
 
     // Hair is called what it is, everything else by its colors.
-    let shown: Vec<usize> = row.iter().copied().filter(|i| !pieces[*i].is_repeat).collect();
+    let shown: Vec<usize> = row.iter().copied().filter(|i| !pieces[*i].is_base || pieces[row[0]].is_base).collect();
     let is_name = |name: &&str| !name.is_empty() && !["Style", "Standard", "Your Color"].contains(name);
     let real: Vec<&str> = shown.iter().map(|i| names::unnumbered(&pieces[*i].color)).filter(is_name).collect();
     let is_hair = matches!(shelf, Shelf::Hair | Shelf::Beards);
@@ -864,7 +976,11 @@ fn describe(pieces: &mut [Piece], facts: &[Facts], row: &[usize], theirs: &[usiz
             let words: Vec<Word> = facts[shown[0]].words.iter().filter(is_shared).copied().collect();
             // "Sneakers" says less than "High tops".
             let style = names::style(&words, one).filter(|_| one != "shoes" || page.is_none_or(|p| p.contains('&')));
-            names::name_on(page.unwrap_or(""), &words, style, one)
+            // The only color there is belongs to the name, unless that says whose it is.
+            let mut colors = shown.iter().map(|i| names::unnumbered(&pieces[*i].color));
+            let only = colors.next().filter(|c| is_name(c) && !is_hair && colors.all(|other| other == *c)).unwrap_or("");
+            let is_signed = is_signed(place) && row.iter().any(|i| facts[*i].has_owner);
+            names::name_on((page.unwrap_or(""), facts[row[0]].cut), &words, style, one, if is_signed { "" } else { only })
         }
     };
     for &i in row {
@@ -880,13 +996,13 @@ fn describe(pieces: &mut [Piece], facts: &[Facts], row: &[usize], theirs: &[usiz
 /// What a search looks through, lower case: a line that says what the piece is, one with everyday
 /// words for that, then how it looks.
 fn haystack(p: &Piece) -> String {
-    if p.is_repeat {
+    if p.is_base {
         return format!("0x{:08x}", p.hash);
     }
     let Some(place) = p.place.map(|i| &PLACES[i]) else { return String::new() };
     let (brand, like) = p.brand.filter(|b| *b < GROUPS).map_or(("", ""), |b| BRANDS[usize::from(b)]);
     let look = format!("{} {} {brand} {like}", p.haystack, p.color).to_lowercase();
-    let page = p.page.filter(|page| *page != THEIRS).unwrap_or("");
+    let page = p.page.unwrap_or("");
     let also = search::names(place.1).collect::<Vec<_>>().join(" ");
     let mut out = format!("{} {} {}\n{also}\n{} {page}", place.1, place.2, place.0.word(), p.label).to_lowercase();
     // "Brown & beige" would find brown for beige.
@@ -914,6 +1030,10 @@ impl Wardrobe {
     /// Every piece in the menu.
     pub fn all(&self) -> Spot {
         Spot { from: 0, to: self.totals.listed as u32, depth: 0 }
+    }
+
+    pub fn index_of(&self, hash: u32) -> Option<u32> {
+        self.by_hash.get(&hash).copied()
     }
 
     pub fn find(&self, hash: u32) -> Option<&Piece> {
@@ -954,12 +1074,12 @@ impl Wardrobe {
     /// `max` of them, and how many there are. A design is one row, for the first of its colors that
     /// fits.
     pub fn list(&self, spot: Spot, words: &[String], filter: Filter, max: usize, limit: Limit) -> (Vec<u32>, usize) {
-        let mut found: Vec<(u32, Group, u32)> = Vec::new();
+        let mut found: Vec<(u32, bool, bool, u32)> = Vec::new();
         let mut from = spot.from;
         for colors in self.at(spot).chunk_by(Piece::is_color_of) {
-            let is_there = |p: &Piece| !p.is_repeat || !words.is_empty();
-            let fits = |p: &Piece| limit.allows(p.who, p.whose()) && is_there(p) && filter.fits(p);
-            let answers = (from..).zip(colors).filter(|c| fits(c.1)).filter_map(|(i, p)| Some((p.answers(words)?, p.whose(), i)));
+            let is_there = |p: &Piece| !p.is_base || !words.is_empty();
+            let fits = |p: &Piece| limit.allows(p.wearer(), p.whose()) && is_there(p) && filter.fits(p);
+            let answers = (from..).zip(colors).filter(|c| fits(c.1)).filter_map(|(i, p)| Some((p.answers(words)?, p.whose() >= Group::Big, !p.who.suits(limit.female), i)));
             found.extend(answers.min());
             from += colors.len() as u32;
         }
@@ -968,7 +1088,7 @@ impl Wardrobe {
         if found.first().is_some_and(|best| best.0 < BY_CATEGORY) {
             found.retain(|f| f.0 < BY_CATEGORY);
         }
-        (found.iter().take(max).map(|f| f.2).collect(), found.len())
+        (found.iter().take(max).map(|f| f.3).collect(), found.len())
     }
 
     /// Whether another color answers a search as well as the one [`Wardrobe::list`] found.
@@ -980,7 +1100,7 @@ impl Wardrobe {
     /// The colors there are in `spot`, of everything or of one brand.
     pub fn tints(&self, spot: Spot, brand: Option<u8>, limit: Limit) -> Vec<Tint> {
         let of = Filter { tint: None, brand };
-        let here = self.at(spot).iter().filter(|p| !p.is_repeat && of.fits(p) && limit.allows(p.who, p.whose()));
+        let here = self.at(spot).iter().filter(|p| !p.is_base && of.fits(p) && limit.allows(p.wearer(), p.whose()));
         here.filter_map(|p| p.tint).collect::<BTreeSet<Tint>>().into_iter().collect()
     }
 
@@ -989,16 +1109,17 @@ impl Wardrobe {
     pub fn brands(&self, limit: Limit) -> Vec<Made> {
         let made = |brand| Made { brand, rows: 0, kinds: Vec::new() };
         let mut out: Vec<Made> = (0..BRANDS.len() as u8).map(made).collect();
-        let mut last = None;
+        // A row can have colors of more than one brand.
+        let mut last = [None; BRANDS.len()];
         for (i, p) in (0..).zip(self.at(self.all())) {
-            let Some(brand) = p.brand.filter(|_| !p.is_repeat && limit.allows(p.who, p.whose())) else { continue };
+            let Some(brand) = p.brand.filter(|_| !p.is_base && limit.allows(p.wearer(), p.whose())) else { continue };
             let (row, place) = (p.row.map(|r| r.0), p.place.map(first_place));
             let made = &mut out[usize::from(brand)];
             let is_new_kind = made.kinds.last().is_none_or(|k| self.pieces[k.0.from as usize].place.map(first_place) != place);
             if is_new_kind {
                 made.kinds.push((Spot { from: i, to: i, depth: u8::MAX }, 0));
             }
-            let is_new_row = last.replace((row, place)) != Some((row, place));
+            let is_new_row = last[usize::from(brand)].replace((row, place)) != Some((row, place));
             made.rows += usize::from(is_new_row);
             if let Some((spot, rows)) = made.kinds.last_mut() {
                 spot.to = i + 1;
@@ -1024,7 +1145,7 @@ impl Wardrobe {
     pub fn choices(&self, i: u32, limit: Limit) -> impl Iterator<Item = usize> + Clone + '_ {
         // What is worn has a row whatever the limit is.
         let upto = self.pieces.get(i as usize).map_or(limit.upto, |p| p.whose().max(limit.upto));
-        self.colors(i).filter(move |c| !self.pieces[*c].is_repeat && self.pieces[*c].whose() <= upto)
+        self.colors(i).filter(move |c| !self.pieces[*c].is_base && self.pieces[*c].whose() <= upto)
     }
 
     /// Every way the row of piece `i` can look: all colors in their first style, then in the next.
@@ -1175,6 +1296,16 @@ impl Wardrobe {
             false => &[(JASON_BRIEFS, Slot::Undies)],
         };
         for (hash, slot) in defaults {
+            // Under a top, a dress or trousers it only shows through, so it comes off. An open
+            // jacket is no cover.
+            let covered = items.iter().filter(|i| !is_default_underwear(i.hash)).filter_map(|i| self.find(i.hash).and_then(Piece::slot)).any(|s| match slot {
+                Slot::Bra => s.is_whole_body() && s != Slot::Bib || matches!(s.layer(), Some((Area::Torso, 2..=5))),
+                _ => s.is_whole_body() || matches!(s.layer(), Some((Area::Legs, 2..))),
+            });
+            if covered {
+                items.retain(|i| i.hash != *hash);
+                continue;
+            }
             if let Some(p) = self.find(*hash).filter(|_| !has(&items, *slot)) {
                 items.push(Item { hash: p.hash, variant: p.variants[0] });
             }
@@ -1249,6 +1380,26 @@ impl Wardrobe {
         out.retain(|i| !outfit.items.iter().any(|o| o.hash == i.hash));
         out.extend_from_slice(&outfit.items);
         out
+    }
+
+    /// Somebody's tattoos.
+    pub fn inked(&self, who: u16) -> Option<&Inked> {
+        self.inked.binary_search_by_key(&who, |p| p.who).ok().map(|i| &self.inked[i])
+    }
+
+    /// `worn` with all the tattoos somebody has on at once. All of somebody else's come off, and so does what is
+    /// for the whole body. Single tattoos stay.
+    pub fn with_tattoos(&self, worn: &[Item], who: u16, look: u16) -> Option<Vec<Item>> {
+        let new = self.inked(who)?.looks.get(usize::from(look))?;
+        let is_on = |h: &u32| worn.iter().any(|i| i.hash == *h);
+        let theirs = self.inked.iter().flat_map(|p| &p.looks).filter(|l| l.len() > 1 && l.iter().all(is_on)).max_by_key(|l| l.len());
+        let goes = |h: u32| {
+            let is_whole = self.find(h).is_some_and(|p| matches!(p.slot(), Some(Slot::Ink | Slot::AllInk)));
+            is_whole || new.contains(&h) || theirs.is_some_and(|l| l.contains(&h))
+        };
+        let mut out: Vec<Item> = worn.iter().copied().filter(|i| !goes(i.hash)).collect();
+        out.extend(new.iter().filter_map(|h| self.find(*h)).filter_map(|p| Some(Item { hash: p.hash, variant: *p.variants.first()? })));
+        Some(out)
     }
 
     /// Whether this is a whole person: a reading taken while the game changes the clothes can have
@@ -1419,6 +1570,19 @@ pub mod tests {
         }
     }
 
+    /// How much of each category the menu leaves out as the same as something else.
+    #[test]
+    #[ignore]
+    fn print_hidden() {
+        let w = from_game(&std::env::var("FOUND").unwrap());
+        println!("{:?}", w.totals);
+        let mut n: BTreeMap<(Shelf, bool), [usize; 2]> = BTreeMap::new();
+        for p in w.pieces[..w.totals.listed].iter() {
+            n.entry((p.shelf().unwrap(), p.source.is_some())).or_default()[usize::from(p.is_base)] += 1;
+        }
+        n.iter().for_each(|(k, v)| println!("{:?} from an NPC: {}; shown {} hidden {}", k.0, k.1, v[0], v[1]));
+    }
+
     /// The first kind of a page: "Shirts".
     fn kind(path: &str) -> u32 {
         KINDS.iter().find(|k| PLACES[k.2 as usize].1 == path).unwrap_or_else(|| panic!("no kind for {path}")).0
@@ -1437,7 +1601,7 @@ pub mod tests {
         }
     }
 
-    const HAIR: u32 = 1;
+    pub const HAIR: u32 = 1;
     const SKIN: u32 = 2;
     const TEE: u32 = 3;
     const TEE2: u32 = 4;
@@ -1446,7 +1610,7 @@ pub mod tests {
     const DRESS: u32 = 7;
     const SHOES: u32 = 8;
     const BARE: u32 = 9;
-    const HAIR2: u32 = 10;
+    pub const HAIR2: u32 = 10;
     const UNKNOWN: u32 = 11;
     const HOODIE: u32 = 12;
     const CHAIN: u32 = 13;
@@ -1456,7 +1620,7 @@ pub mod tests {
     const RING: u32 = 17;
 
     /// A few pieces the game lists, and three outfits.
-    fn small() -> Wardrobe {
+    pub fn small() -> Wardrobe {
         let pieces = Vec::from([
             raw(HAIR, "", kind("Hairstyles"), true),
             raw(HAIR2, "", kind("Hairstyles"), true),
@@ -1512,10 +1676,58 @@ pub mod tests {
         show(w, w.all(), limit, 0);
     }
 
+    /// Every piece the menu shows, with its page, its name and its model: `FOUND=found.txt`.
+    #[test]
+    #[ignore]
+    fn print_names() {
+        let w = from_game(&std::env::var("FOUND").unwrap());
+        let known = Known::read();
+        let model = |mut raw: Raw| (raw.hash, known.complete(&mut raw).map_or(raw.model, |_| raw.model));
+        let models: BTreeMap<u32, u64> = crate::sets::index().unwrap().pieces.into_iter().map(|(_, r)| model(r)).collect();
+        for p in w.pieces[..w.totals.listed].iter().filter(|p| p.place.is_some() && !p.is_base) {
+            let (row, model) = (p.row.map_or(0, |r| r.0), models.get(&p.hash).unwrap_or(&0));
+            let is = format!("{:?}\t{:?}\t{}\t{}\t{}\t{}", p.who, p.group, p.own, p.path(), p.label, p.color);
+            println!("N\t{:08X}\t{row}\t{model:016X}\t{is}", p.hash);
+        }
+    }
+
     /// Every limit there is.
     fn limits() -> impl Iterator<Item = Limit> {
         let groups = [Group::Own, Group::Npc, Group::Big];
         [None, Some(false), Some(true)].into_iter().flat_map(move |female| groups.map(|upto| Limit { female, upto }))
+    }
+
+    #[test]
+    fn only_one_set_of_tattoos_is_on_at_a_time() {
+        let w = from_index();
+        let whole = |h: &u32| matches!(w.find(*h).unwrap().slot(), Some(Slot::Ink | Slot::AllInk));
+        let several = |p: &&Inked| p.looks.first().is_some_and(|l| l.len() > 3 && !l.iter().any(whole));
+        let (a, b) = (w.inked.iter().find(several).unwrap(), w.inked.iter().rev().find(several).unwrap());
+        let one = w.inked.iter().find(|p| p.looks.len() == 1 && p.looks[0].len() == 1 && whole(&p.looks[0][0])).unwrap();
+        let hashes = |items: &[Item]| items.iter().map(|i| i.hash).collect::<BTreeSet<u32>>();
+        let set = |l: &[u32], more: &[u32]| l.iter().chain(more).copied().collect::<BTreeSet<u32>>();
+        let single = *w.inked.iter().flat_map(|p| &p.all).find(|h| !whole(h) && !a.all.contains(h) && !b.all.contains(h)).unwrap();
+        let mine = [Item { hash: single, variant: 0 }];
+
+        // A whole set goes on over a single one, and another one's takes its place.
+        let first = w.with_tattoos(&mine, a.who, 0).unwrap();
+        assert_eq!(hashes(&first), set(&a.looks[0], &[single]));
+        let second = w.with_tattoos(&first, b.who, 0).unwrap();
+        assert_eq!(hashes(&second), set(&b.looks[0], &[single]));
+        assert_eq!(w.with_tattoos(&second, b.who, 0).unwrap().len(), second.len());
+        // One over the whole body takes the place of a set, too. Single ones can still go on over it.
+        let third = w.with_tattoos(&second, one.who, 0).unwrap();
+        assert_eq!(hashes(&third), set(&one.looks[0], &[single]));
+        let another = w.find(a.looks[0][0]).unwrap();
+        assert_eq!(w.with(&third, another, 0, Mode::Smart, &[], None).items.len(), 3);
+        // And another one for the same part of the body swaps with it.
+        let kind = w.find(one.looks[0][0]).unwrap().kind;
+        let other = w.pieces.iter().find(|p| p.kind == kind && p.hash != one.looks[0][0]).unwrap();
+        for mode in Mode::ALL {
+            let after = hashes(&w.with(&third, other, 0, mode, &[], None).items);
+            assert!(after.contains(&other.hash) && !after.contains(&one.looks[0][0]) && after.contains(&single));
+        }
+        assert!(w.with_tattoos(&mine, a.who, 200).is_none() && w.with_tattoos(&mine, u16::MAX, 0).is_none());
     }
 
     #[test]
@@ -1557,6 +1769,29 @@ pub mod tests {
     }
 
     #[test]
+    fn what_somebody_wears_is_found_by_their_name() {
+        for w in [from_index(), from_table()] {
+            let found = |name: &str| -> BTreeSet<u32> {
+                let rows = w.list(w.all(), &search::words(name), Filter::NONE, usize::MAX, Limit::NONE).0;
+                rows.iter().flat_map(|i| w.colors(*i)).map(|i| w.pieces[i].hash).collect()
+            };
+            assert_eq!(w.find(0x9586_12AE).unwrap().label, "Kodak Black: Big pendant necklace");
+            assert!(found("kodak chain").contains(&0x9586_12AE));
+            let signed: BTreeSet<&str> = w.pieces[..w.totals.listed].iter().map(|p| p.label.as_str()).filter(|l| l.contains(": ")).collect();
+            assert!(signed.len() > 60, "{}", signed.len());
+            // Numbers are only there for more than one, and start with one.
+            for name in signed.iter().filter(|l| names::unnumbered(l) != **l).map(|l| names::unnumbered(l)) {
+                assert!(["1", "2"].iter().all(|n| signed.contains(format!("{name} {n}").as_str())), "{name}");
+            }
+            // Tattoos, too.
+            let name = |p: &Inked| owners::name(NPCS[usize::from(p.who)].0);
+            let (who, name) = w.inked.iter().find_map(|p| Some((p, name(p).filter(|_| p.all.len() > 3)?))).unwrap();
+            let found = found(name);
+            assert!(who.all.iter().filter(|h| !w.find(**h).unwrap().is_base).all(|h| found.contains(h)), "{name}");
+        }
+    }
+
+    #[test]
     fn no_design_is_there_twice_for_one_body() {
         let w = from_table();
         for female in [false, true] {
@@ -1564,12 +1799,15 @@ pub mod tests {
             let rows = w.list(w.all(), &[], Filter::NONE, usize::MAX, limit).0;
             let names: BTreeSet<(String, &str)> =
                 rows.iter().map(|i| &w.pieces[*i as usize]).map(|p| (p.path(), p.label.as_str())).collect();
+            // What only the other one has of jewelry, glasses, hats and bags is there, too.
+            let theirs = rows.iter().filter(|i| !w.pieces[**i as usize].who.suits(limit.female)).count();
+            assert!(theirs > 20, "{theirs}");
             assert!(rows.len() > 500 && names.len() == rows.len());
         }
     }
 
     #[test]
-    fn the_main_characters_clothes_come_first() {
+    fn it_is_one_store() {
         let (w, designs) = (from_table(), Designs::read());
         assert!(designs.all().all(|(hash, _)| w.find(hash).unwrap().group == Group::Own));
         // The table has no NPC's clothes among them, only what goes on the skin.
@@ -1578,17 +1816,17 @@ pub mod tests {
         assert!(w.pieces.iter().filter(|p| skin(p.shelf())).all(|p| matches!(p.group, Group::Own | Group::Child)));
         let listed = &w.pieces[..w.totals.listed];
         for two in listed.windows(2) {
-            let [a, b] = [&two[0], &two[1]].map(|p| (p.place.map(first_place), p.group, designs.order(p.page(), p.page.unwrap_or(LAST))));
+            let [a, b] = [&two[0], &two[1]]
+                .map(|p| (p.place.map(first_place), p.group >= Group::Big, designs.order(p.page(), p.page.unwrap_or(LAST)), p.page.unwrap_or(LAST).to_lowercase(), !p.own));
             assert!(a <= b, "{} is before {}", two[0].label, two[1].label);
         }
-        // Their pages are right in the category, those of the others one step further down.
+        // The pages are right in the category. Only what fits nobody else is one step further down.
         let shoes = w.tree.iter().position(|b| b.label == "Shoes").unwrap();
         let below: Vec<&Branch> = w.tree.iter().filter(|b| b.spot.depth == 3 && b.spot.from >= w.tree[shoes].spot.from).collect();
         assert_eq!(below[..2].iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["High tops", "Low tops"]);
-        assert_eq!(below.iter().find(|b| b.group.is_some()).unwrap().label, "From NPCs");
-        // Whatever is asked for, they are the first answers, unless others fit better.
-        let caps = w.list(w.all(), &search::words("cap"), Filter::NONE, 5, Limit::NONE).0;
-        assert!(caps.iter().all(|i| w.pieces[*i as usize].group == Group::Own));
+        assert!(w.tree.iter().all(|b| b.group.is_none_or(|g| g == Group::Big)));
+        let high_tops = w.at(below[0].spot);
+        assert!([Group::Own, Group::Npc].iter().all(|g| high_tops.iter().any(|p| p.group == *g)));
     }
 
     #[test]
@@ -1654,9 +1892,13 @@ pub mod tests {
         // Everybody can have a color. And where the game says it, that counts.
         assert_eq!((who(HAIR2), who(INK), who(TEE)), (Who::Anyone, Who::Anyone, Who::Woman));
         assert_eq!((w.find(SHOES).unwrap().group, w.is_listed(SHOES), w.totals.left_out), (Group::Child, false, 1));
-        // Playing Jason, there is nothing for Lucia.
+        // Playing Jason, there are no clothes for Lucia. Her chain fits him too, after what is his.
         let his = Limit { female: Some(false), upto: Group::Npc };
-        assert_eq!(w.list(w.all(), &[], Filter::NONE, 99, his).1, 4);
+        let list = w.list(w.all(), &[], Filter::NONE, 99, his).0;
+        let list: Vec<u32> = list.iter().map(|i| w.pieces[*i as usize].hash).collect();
+        assert!(list.len() == 5 && !list.contains(&TEE) && list.last() == Some(&CHAIN), "{list:X?}");
+        let pages: usize = w.branches(w.all(), his).iter().map(|b| b.count(his)).sum();
+        assert_eq!(pages, 5);
     }
 
     #[test]
@@ -1690,9 +1932,9 @@ pub mod tests {
         let at = |hash: u32| w.by_hash[&hash];
         let (rows, n) = w.list(w.all(), &[], Filter::NONE, 9, Limit::NONE);
         assert_eq!((rows.len(), n), (2, 2), "one for each shape");
-        // The same shirt in the same color is there once, with another print on it twice.
-        let repeats: Vec<u32> = (1..=5).filter(|h| w.pieces[at(*h) as usize].is_repeat).collect();
-        assert_eq!((repeats, w.looks(at(1), Limit::NONE).len()), (vec![3], 6));
+        // Two that look the same are both there: which one somebody looks for, nobody knows.
+        let colors: Vec<&str> = w.colors(at(1)).map(|i| &*w.pieces[i].color).collect();
+        assert_eq!((colors, w.looks(at(1), Limit::NONE).len()), (vec!["Red", "Red 2", "Red 3", "Blue"], 8));
         assert_eq!((w.colors(at(3)), w.colors(at(5)).len()), (w.colors(at(1)), 1));
         // Its hash finds it all the same.
         assert_eq!(w.list(w.all(), &search::words("0x00000003"), Filter::NONE, 9, Limit::NONE).0, [at(3)]);
@@ -1833,9 +2075,9 @@ pub mod tests {
         let find = |text: &str| w.list(w.all(), &search::words(text), Filter::NONE, 10, Limit::NONE);
         let (some, all) = find("  RED Polo ");
         assert!(some.len() == 10 && all > 10);
-        assert!(some.iter().all(|i| w.pieces[*i as usize].label.starts_with("Red polo")));
+        assert!(some.iter().map(|i| &w.pieces[*i as usize]).all(|p| p.path().ends_with("Polo shirts") && p.haystack.contains(" red ")));
         assert_eq!(find("red nosuchword").1, 0);
-        assert!(find("long bob").1 > 100);
+        assert!(find("long bob").1 > 10);
         let p = &w.pieces[1234];
         assert_eq!(find(&format!("0x{:08X}", p.hash)), (Vec::from([1234]), 1));
     }
@@ -1861,7 +2103,9 @@ pub mod tests {
         }
         // A category's name doesn't bring up everything in it, unless nothing else fits.
         assert!(paths("boots").iter().all(|p| p.to_lowercase().contains("boot")));
-        assert!(paths("watch").iter().all(|p| p.starts_with("Watches")));
+        // There are watches in the names of tattoos.
+        assert!(paths("watch").iter().skip_while(|p| p.starts_with("Watches")).all(|p| !p.starts_with("Watches")));
+        assert!(paths("watch")[0].starts_with("Watches"));
         assert_eq!(find("swimwear").1, of(Shelf::Underwear));
         assert_eq!(find("jewelry").1, of(Shelf::Jewelry));
         assert_eq!(find("makeup").1, of(Shelf::Makeup));

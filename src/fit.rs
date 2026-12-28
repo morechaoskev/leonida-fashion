@@ -188,7 +188,7 @@ pub fn of_piece(w: &Wardrobe, worn: &[Item], change: &Change, new: &Piece, style
     let (mut good, mut risky, mut clash, mut same) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for i in change.items.iter().filter(|i| i.hash != new.hash && !change.back.contains(i)) {
         let Some(old) = w.find(i.hash).filter(|p| p.place.is_some()) else { continue };
-        if new.slot() == Some(Slot::Many) && old.shelf() == new.shelf() && (new.shelf() == Some(Shelf::Tattoos) || old.page() == new.page())
+        if matches!(new.slot(), Some(Slot::Many | Slot::Ink)) && old.shelf() == new.shelf() && (new.shelf() == Some(Shelf::Tattoos) || old.page() == new.page())
         {
             same.push(old);
             continue;
@@ -250,6 +250,11 @@ pub fn of_piece(w: &Wardrobe, worn: &[Item], change: &Change, new: &Piece, style
     Verdict { tone, text: join(text) }
 }
 
+/// What all tattoos of somebody else do.
+pub fn of_tattoos() -> Verdict {
+    Verdict { tone: Tone::Plain, text: "All of somebody else's tattoos come off for these. Single ones stay.".to_string() }
+}
+
 /// What a ready-made outfit does.
 pub fn of_outfit() -> Verdict {
     Verdict { tone: Tone::Plain, text: "Replaces all your clothes. Hair, skin and tattoos stay as they are.".to_string() }
@@ -289,7 +294,7 @@ mod tests {
     #[test]
     fn two_of_one_layer_clash_when_everything_stays_on() {
         let (tee, tees) = (first("T-shirts"), from_index());
-        let other = tees.pieces.iter().find(|p| p.place.is_some() && p.page() == "T-shirts" && p.hash != tee.hash).unwrap();
+        let other = tees.pieces.iter().find(|p| p.place.is_some() && p.page() == "T-shirts" && !p.is_color_of(tee)).unwrap();
         let v = told(&[tee], other, Mode::Stack, nothing);
         assert_eq!((v.tone, v.text.as_str()), (Tone::Warning, "Will clip with your T-shirt: they are on the same layer."));
         assert_eq!(told(&[tee], other, Mode::Smart, nothing).text, "Replaces your T-shirt.");
@@ -298,7 +303,12 @@ mod tests {
     #[test]
     fn chains_and_tattoos_add_up() {
         let w = from_index();
-        let chains: Vec<&Piece> = w.pieces.iter().filter(|p| p.place.is_some() && p.page() == "Necklaces").take(3).collect();
+        let mut chains: Vec<&Piece> = Vec::new();
+        for p in w.pieces.iter().filter(|p| p.place.is_some() && p.page() == "Necklaces") {
+            if chains.len() < 3 && !chains.iter().any(|c| p.is_color_of(c)) {
+                chains.push(p);
+            }
+        }
         let v = told(&chains[..2], chains[2], Mode::Smart, nothing);
         assert_eq!((v.tone, v.text.as_str()), (Tone::Good, "Adds to your 2 necklaces."));
         let ink: Vec<&Piece> = w.pieces.iter().filter(|p| p.shelf() == Some(Shelf::Tattoos)).step_by(50).take(4).collect();

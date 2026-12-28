@@ -46,16 +46,15 @@ impl Keep {
     }
 }
 
-/// Whose clothes the menu can be limited to, the usual choice first.
-pub const CLOTHES_OF: [Group; 3] = [Group::Npc, Group::Big, Group::Own];
+/// For which bodies the menu can have clothes, the usual choice first.
+pub const CLOTHES_OF: [Group; 2] = [Group::Npc, Group::Big];
 
 /// `(name, what it means, word in the file)` of a choice in [`CLOTHES_OF`].
 const fn of_group(g: Group) -> (&'static str, &'static str, &'static str) {
     match g {
-        Group::Own => ("Jason & Lucia", "Only the main characters' clothes. What only NPCs wear is left out.", "jason_and_lucia"),
-        Group::Npc => (
-            "NPCs too",
-            "Jason's and Lucia's clothes come first. What only NPCs wear is on pages called From NPCs. Clothes for very heavy bodies are left out.",
+        Group::Own | Group::Npc => (
+            "Usual bodies",
+            "Everything for bodies like Jason's and Lucia's: what the stores sell and what only NPCs wear, all in one place.",
             "npcs",
         ),
         Group::Big | Group::Child => (

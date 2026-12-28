@@ -96,7 +96,7 @@ masks               | Masks     | Masks                   | mask               |
 wraps               | Masks     | Face wraps              | face wrap          | Mask
 gloves              | Gloves    | Gloves                  | gloves             | Hands
 backpacks           | Bags      | Backpacks               | backpack           | One
-loot_bag            | Bags      | Loot bags               | loot bag           | One
+loot_bag            | Bags      | Stash bags              | stash bag          | One
 bagstraps           | Bags      | Bag straps              | bag strap          | One
 beltattachments     | Belts     | Belts & attachments     | belt attachment    | Many
 beltbuckles         | Belts     | Belt buckles            | belt buckle        | One

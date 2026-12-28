@@ -542,6 +542,70 @@ pub fn everything() -> Vec<u8> {
     out
 }
 
+/// For tests: every place in use in the game's list of pieces, or of outfits: the hash, where its record
+/// is, and the number next to that. Sorted.
+#[cfg(feature = "watch")]
+pub fn slots(of_outfits: bool) -> Vec<[u32; 3]> {
+    let (mut m, mut out) = (Mem::default(), Vec::new());
+    let mut read = || {
+        let t: usize = m.get(game_addr(if of_outfits { OUTFITS } else { PIECES }))?;
+        let n = (m.get::<u32>(t + 0x18)? & 0x0FFF_FFFF) as usize;
+        let groups: usize = m.get(t + 0x20)?;
+        for g in 0..if n.is_power_of_two() && n <= 0x1_0000 { n } else { 0 } {
+            let b: [u32; 52] = m.get(groups + g * 0xD0)?;
+            out.extend((0..16).filter(|i| b[i / 4] >> (8 * (i % 4)) & 0x80 == 0).map(|i| [b[4 + 3 * i], b[5 + 3 * i], b[6 + 3 * i]]));
+        }
+        Some(())
+    };
+    let is_whole = read().is_some();
+    if !is_whole {
+        out.clear();
+    }
+    out.sort_unstable();
+    out
+}
+
+/// For tests: one piece the way [`read`] has it, without the game's name for it, and three numbers of its
+/// record: the piece it is made from, its palette and its color.
+#[cfg(feature = "watch")]
+pub fn one(hash: u32, kept: &BTreeMap<u32, bool>) -> Option<(Raw, [u32; 3])> {
+    let (mut m, find) = (Mem::default(), &record as Find);
+    let rec = record(&mut m, hash)?;
+    let variants = variants(&mut m, find, rec);
+    let kind = kind_of(&mut m, find, rec);
+    let model = variants.first().and_then(|v| model(&mut m, find, rec, *v)).unwrap_or(0);
+    let (look, print) = (look(&mut m, find, rec), m.get::<u32>(rec + PRINT).unwrap_or(0));
+    let more = [PARENT, 0x1C, 0x20].map(|at| m.get::<u32>(rec + at).unwrap_or(0));
+    let body = kept.get(&kind).copied().unwrap_or(false);
+    Some((Raw { hash, name: String::new(), variants, kind, body, look, model, print }, more))
+}
+
+/// For tests: the kinds, for [`one`].
+#[cfg(feature = "watch")]
+pub fn kept_kinds() -> BTreeMap<u32, bool> {
+    kinds(&mut Mem::default()).unwrap_or_default()
+}
+
+/// For tests: the pieces of an outfit with their styles. `place` is from [`slots`].
+#[cfg(feature = "watch")]
+pub fn outfit_at(place: u32, hash: u32) -> Option<Vec<[u32; 2]>> {
+    let mut m = Mem::default();
+    let t: usize = m.get(game_addr(OUTFITS))?;
+    let rec = m.get::<usize>(t + 0x10)? + place as usize * OUTFIT_SIZE;
+    let n = m.get::<u32>(rec + OUTFIT_COUNT).filter(|n| *n <= 128)? as usize;
+    let list: usize = m.get(rec + OUTFIT_ITEMS)?;
+    (m.get::<u32>(rec)? == hash).then(|| (0..n).map_while(|i| m.get(list + 8 * i)).collect())
+}
+
+/// For tests: the entries of a model's list of sets as they are.
+#[cfg(feature = "watch")]
+pub fn raw_set_list(at: usize) -> Vec<[u32; 8]> {
+    let mut m = Mem::default();
+    let n = m.get::<u32>(at + 4).filter(|_| at != 0).unwrap_or(0).min(4096) as usize;
+    let Some(p) = m.get::<usize>(at + 8) else { return Vec::new() };
+    (0..n).map_while(|i| m.get(p + i * 0x20)).collect()
+}
+
 /// Whether the game's tables are where this expects them.
 fn is_known(m: &mut Mem) -> bool {
     SITES.iter().all(|(rva, want)| m.get::<[u8; 7]>(game_addr(*rva)) == Some(*want))
@@ -578,7 +642,8 @@ pub fn code_sum<const N: usize>(rva: u32) -> Option<u64> {
     Some(code.iter().fold(0xCBF2_9CE4_8422_2325, |sum, b| (sum ^ *b as u64).wrapping_mul(0x0100_0000_01B3)))
 }
 
-/// The sets of one model that the game uses, from its list at `at`.
+/// The sets of one model that the game uses, from its list at `at`. Of somebody the game never sends out
+/// on the street it uses none; then all of them count, because their clothes load just the same.
 pub fn set_list(at: usize) -> Vec<u32> {
     const SIZE: usize = 0x20;
     const USED: usize = 0x18;
@@ -586,7 +651,9 @@ pub fn set_list(at: usize) -> Vec<u32> {
     let n = m.get::<u32>(at + 4).filter(|_| at != 0).unwrap_or(0) as usize;
     let Some(p) = m.get::<usize>(at + 8).filter(|_| n <= 4096) else { return Vec::new() };
     let all = (0..n).map_while(|i| Some((m.get::<u32>(p + i * SIZE)?, m.get::<u8>(p + i * SIZE + USED)? != 0)));
-    all.filter(|(set, used)| *used && *set != 0).map(|s| s.0).collect()
+    let all: Vec<(u32, bool)> = all.filter(|s| s.0 != 0).collect();
+    let is_used = all.iter().any(|s| s.1);
+    all.into_iter().filter(|s| s.1 || !is_used).map(|s| s.0).collect()
 }
 
 /// A number in the game's memory, if there is any at that place.

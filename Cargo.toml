@@ -1,8 +1,8 @@
 [package]
 # The package name is also the mod's folder (mods\<name>\) and its log name.
 name = "viper-wardrobe-fashion"
-description = "Wardrobe Fashion: every clothing item, hairstyle, tattoo, piece of jewelry and hat in the game, sorted into categories in an F3 menu, tried on while you scroll. Turns you into anyone in the game, and keeps your look."
-version = "0.5.1"
+description = "Leonida Fashion: every clothing item, hairstyle, tattoo, piece of jewelry and hat in the game, sorted into categories in an F3 menu, tried on while you scroll. Turns you into anyone in the game, and keeps your look."
+version = "0.6.0"
 authors = ["morechaoskev"]
 edition = "2021"
 license = "GPL-3.0-or-later"
@@ -26,7 +26,7 @@ viper-npc-index = { git = "https://github.com/viper-community/viper", rev = "4e6
 viper-loader = { git = "https://github.com/viper-community/viper", rev = "4e6f1473ef2384a24f3f5149c839bb2c933d2428", optional = true }
 
 [features]
-# WardrobeFashion.asi, one file that runs without VIper (`src/standalone.rs`). Build it with build-asi.sh.
+# LeonidaFashion.asi, one file that runs without VIper (`src/standalone.rs`). Build it with build-asi.sh.
 asi = ["dep:viper-loader"]
 # For finding out what the game does: the log says whenever something the player wears goes on or comes off.
 watch = []

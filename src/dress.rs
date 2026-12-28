@@ -29,11 +29,12 @@ use crate::keeper;
 use crate::layers::Mode;
 use crate::names::capital;
 use crate::notice;
+use crate::npcs::NPCS;
 use crate::palettes;
 use crate::rules::{self, Rules};
 use crate::sets::{self, Ticket};
-use crate::shelves::Slot;
-use crate::wardrobe::{Change, Piece, Wardrobe, is_default_underwear};
+use crate::shelves::{Shelf, Slot};
+use crate::wardrobe::{is_default_underwear, Change, Group, Piece, Wardrobe};
 
 /// The main characters; anyone else has to pass [`catalog::is_adult`].
 pub const LEADS: [u64; 2] = [0xFBF1_DAE4_1545_B75D, 0x6B13_B6B4_3F95_9856];
@@ -85,6 +86,8 @@ pub type Answer<T = ()> = core::result::Result<T, String>;
 pub enum Pick {
     Piece(Item),
     Outfit(u32),
+    /// All the tattoos somebody has on at once: who, and in which of their looks.
+    Ink(u16, u16),
 }
 
 /// How far trying something on is.
@@ -343,7 +346,7 @@ pub fn tell(g: &Game<'_>, why: &str) {
         viper::log!("said: {why}");
         return;
     }
-    if let Err(e) = g.notify(&format!("Wardrobe Fashion: {why}.")) {
+    if let Err(e) = g.notify(&format!("Leonida Fashion: {why}.")) {
         viper::log!("can't show a message ({e}): {why}");
     }
 }
@@ -442,6 +445,17 @@ impl Dresser {
         self.change(g, For::Good, |s, worn, model| s.plan(worn, pick, mode, model, female))
     }
 
+    /// Changes into an outfit the player saved. The story may have changed a main character's face since.
+    pub fn load_saved(&self, g: &Game<'_>, items: Vec<Item>) -> Answer {
+        self.change(g, For::Good, |s, worn, _| {
+            let items = keeper::wanted(&s.wardrobe, &items, worn, is_lead(g));
+            match s.wardrobe.is_whole(&items, is_lead(g)) {
+                true => Ok((items, "Putting your outfit on".to_string())),
+                false => Err("there is not enough of a person in these clothes".to_string()),
+            }
+        })
+    }
+
     /// Takes pieces off.
     pub fn take_off(&self, g: &Game<'_>, hashes: &[u32]) -> Answer {
         self.change(g, For::Good, |s, worn, model| {
@@ -470,15 +484,65 @@ impl Dresser {
     pub fn possible(&self, g: &Game<'_>, items: Vec<Item>, on: &[Item]) -> Vec<Item> {
         let mut items = in_their_styles(items, on);
         let s = self.0.borrow();
-        let me = subject(g).ok().map(|m| m.0);
+        let (me, model) = subject(g).ok().unzip();
         if me.is_some() && s.lacks.0 == me {
             items.retain(|i| !s.lacks.1.contains(i));
         }
+        // What the game doesn't have now can't go on, but must not keep the rest from being right. It
+        // is wanted again as soon as the game has it.
+        items.retain(|i| on.iter().any(|o| o.hash == i.hash) || !s.is_away(i.hash));
         if !s.adds {
             // Of several of one kind, the last one is all that stays on.
             items = s.wardrobe.one_of_each(&items);
         }
-        items
+        // Like in every change, or clothes that were kept with underwear below them would never be right.
+        match model.and_then(female_lead) {
+            Some(female) => s.wardrobe.with_underwear(items, female),
+            None => items,
+        }
+    }
+
+    /// Pieces that don't stay on this body, whatever is tried. The rest is looked after without them.
+    pub fn do_without(&self, g: &Game<'_>, items: Vec<Item>) {
+        if let Ok((who, _)) = subject(g) {
+            self.0.borrow_mut().lack(who, items.into_iter());
+        }
+    }
+
+    /// What was worn before the last change.
+    pub fn previous(&self) -> Vec<Item> {
+        self.0.borrow().previous.clone()
+    }
+
+    /// What of the kept clothes the character has lost, whatever was sent. `seen` is what the game has
+    /// drawn so far while the same things were on. `None` if it can't be told right now.
+    pub fn losses(&self, g: &Game<'_>, look: &[Item], seen: &mut Seen) -> Option<Losses> {
+        let s = self.0.borrow();
+        if s.busy.is_some() || s.trial.is_some() || s.sent.is_some() {
+            return None;
+        }
+        let me = g.player().ok()?;
+        let (who, model) = (me.entity().handle().ok()?, me.model().ok()?);
+        let on = s.seen_on(g, &me, who).ok().filter(|on| s.wardrobe.is_whole(on, is_lead(g)))?;
+        let own = s.before.iter().find(|b| b.0 == model).map_or(&[][..], |b| &b.1);
+        let hair = lost_hair(&s.wardrobe, &on, look, own);
+        let unseen = seen.gone(&on, &fast::drawn(&me)).into_iter().filter(|h| look.iter().any(|i| i.hash == *h)).collect();
+        Some(Losses { on, hair, unseen })
+    }
+
+    /// Puts hair back on over whatever is worn now.
+    pub fn restore_hair(&self, g: &Game<'_>, lost: &Losses) -> Answer {
+        let items = {
+            let s = self.0.borrow();
+            let gives_way = |i: &&Item| !lost.hair.iter().any(|h| is_rival(&s.wardrobe, h.hash, i.hash));
+            lost.on.iter().filter(gives_way).chain(&lost.hair).copied().collect()
+        };
+        self.restore(g, items, "Your hair")
+    }
+
+    /// Takes off what the game doesn't draw any more. Only then can it be put on anew.
+    pub fn drop_unseen(&self, g: &Game<'_>, lost: &Losses) -> Answer {
+        self.restore(g, lost.on.iter().filter(|i| !lost.unseen.contains(&i.hash)).copied().collect(), "What doesn't show any more")
     }
 
     /// What putting a piece on would change: what is worn without it, and what with it.
@@ -1301,6 +1365,67 @@ impl Dresser {
     }
 }
 
+/// What the character lost of the kept clothes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Losses {
+    /// What they really have on.
+    pub on: Vec<Item>,
+    /// Hair and beards that are off, or that the character's own took the place of.
+    pub hair: Vec<Item>,
+    /// What is on but not drawn any more.
+    pub unseen: Vec<u32>,
+}
+
+/// What the game has drawn while the same things were on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    on: Vec<u32>,
+    drawn: Vec<u32>,
+}
+
+impl Seen {
+    /// What was drawn before and isn't any more, though nothing else was put on or taken off.
+    fn gone(&mut self, on: &[Item], drawn: &[u32]) -> Vec<u32> {
+        let mut now: Vec<u32> = on.iter().map(|i| i.hash).collect();
+        now.sort_unstable();
+        if now != self.on {
+            *self = Seen { on: now, drawn: Vec::new() };
+        }
+        // With next to nothing drawn, it is the character that isn't in the picture.
+        if self.on.iter().filter(|h| drawn.contains(h)).count() < 3 {
+            return Vec::new();
+        }
+        let new = drawn.iter().filter(|h| self.on.contains(h) && !self.drawn.contains(h)).copied().collect::<Vec<_>>();
+        self.drawn.extend(new);
+        self.drawn.iter().filter(|h| !drawn.contains(h)).copied().collect()
+    }
+}
+
+/// Whether one hairstyle or beard takes the place of the other.
+fn is_rival(w: &Wardrobe, a: u32, b: u32) -> bool {
+    let (Some(a), Some(b)) = (w.find(a), w.find(b)) else { return false };
+    a.kind == b.kind || a.slot() == Some(Slot::Hairdo) && b.slot() == Some(Slot::Hairdo)
+}
+
+/// The hair and beards of `look` that are not on. If there is another one the character doesn't have
+/// by themselves, somebody chose that, like at the barber's. A hat may hide hair.
+fn lost_hair(w: &Wardrobe, on: &[Item], look: &[Item], own: &[Item]) -> Vec<Item> {
+    let is_hair = |i: &&Item| w.find(i.hash).is_some_and(|p| matches!(p.shelf(), Some(Shelf::Hair | Shelf::Beards)));
+    let covers = |i: &Item| w.find(i.hash).and_then(|p| p.slot()).is_some_and(|s| matches!(s, Slot::Hat | Slot::Helmet | Slot::Bandana | Slot::Mask));
+    let is_covered = on.iter().any(covers);
+    let is_off = |i: &&Item| {
+        if on.iter().any(|o| o.hash == i.hash) {
+            return false;
+        }
+        let mut others = on.iter().filter(|o| is_rival(w, i.hash, o.hash)).peekable();
+        if others.peek().is_none() {
+            return !is_covered;
+        }
+        others.all(|o| own.iter().any(|x| x.hash == o.hash) || w.find(o.hash).is_some_and(|p| p.group != Group::Own))
+    };
+    look.iter().filter(is_hair).filter(is_off).copied().collect()
+}
+
 /// Two pieces, whichever comes first.
 fn pair(a: Item, b: Item) -> (u32, u32) {
     (a.hash.min(b.hash), a.hash.max(b.hash))
@@ -1383,7 +1508,16 @@ impl State {
         let sent = sent.flat_map(|x| x.on.iter().chain(&x.items).chain(x.earlier.iter().rev().flatten()));
         let tried = self.trial.iter().filter(|t| t.who == who).flat_map(|t| t.on.iter().chain(&t.real));
         let dressed = self.dressed.iter().filter(|d| d.0 == who).flat_map(|d| &d.1);
-        fast::on(g, ped, sent.chain(tried).chain(dressed))
+        let mut on = fast::on(g, ped, sent.chain(tried).chain(dressed))?;
+        // A second chain or ring the mod did not just put on, as after loading, counts too: else
+        // saving the look would leave it out, and putting the kept clothes on would take it off.
+        for (hash, variant) in fast::styles_on(ped) {
+            let layered = self.wardrobe.find(hash).and_then(|p| p.shelf()).is_some_and(|s| matches!(s, Shelf::Jewelry | Shelf::Tattoos));
+            if layered && !on.iter().any(|i| i.hash == hash) {
+                on.push(Item { hash, variant });
+            }
+        }
+        Ok(on)
     }
 
     /// The kind the game's rules go by for clothes, jewelry and tattoos in their style.
@@ -1457,6 +1591,7 @@ impl State {
                 let o = w.outfits.get(i as usize).ok_or_else(gone)?;
                 (w.with_outfit(worn, o), o.label.clone())
             }
+            Pick::Ink(who, look) => (w.with_tattoos(worn, who, look).ok_or_else(gone)?, format!("{}'s tattoos", NPCS[usize::from(who)].3)),
         };
         // Someone who already wears more can still swap things.
         if items.len() > worn.len() {
@@ -1550,6 +1685,16 @@ impl State {
             }
         }
         out
+    }
+
+    /// Whether the game doesn't have a piece, and asking for it wouldn't change that: nobody knows the
+    /// set it comes with, the game refuses that set, or it is in without the piece.
+    fn is_away(&self, hash: u32) -> bool {
+        if catalog::lists(&[hash]) {
+            return false;
+        }
+        let Some(source) = self.wardrobe.source_of(hash) else { return true };
+        self.holds.get(&source).is_some_and(|h| sets::is_refused(h.ticket) || sets::ready(h.ticket))
     }
 
     /// Lets go of the sets nothing needs any more.
@@ -1665,6 +1810,34 @@ mod tests {
         assert_eq!(refusal(&old, &old, &[i(1)], &[i(1)], is_body), None);
         // Somebody bare gets a body with their clothes.
         assert!(refusal(&[i(1), i(11)], &[], &[i(1), i(11)], &[i(11)], is_body).is_some());
+    }
+
+    #[test]
+    fn hair_gives_way_to_the_barber_but_not_to_the_characters_own() {
+        use crate::wardrobe::tests::{from_index, small, HAIR, HAIR2};
+        let w = from_index();
+        let first = |page: &str, n: usize| Item { hash: w.pieces.iter().filter(|p| p.page() == page).nth(n).unwrap().hash, variant: 0 };
+        let (mine, own, beard, hat) = (first("Hairstyles", 0), first("Hairstyles", 1), first("Beards", 0), first("Hats", 0));
+        let look = [hat, mine, beard];
+        assert_eq!(lost_hair(w, &[mine, beard], &look, &[own]), []);
+        assert_eq!(lost_hair(w, &[own, beard], &look, &[own]), [mine], "the character's own is on instead");
+        assert_eq!(lost_hair(w, &[], &look, &[own]), [mine, beard], "nothing is");
+        assert_eq!(lost_hair(w, &[hat], &look, &[own]), [], "it is under a hat");
+        assert_eq!(lost_hair(w, &[hat, own], &look, &[own]), [mine], "the wrong one is");
+        let (w, [mine, barbers]) = (small(), [HAIR, HAIR2].map(|hash| Item { hash, variant: 0 }));
+        assert_eq!(lost_hair(&w, &[barbers], &[mine], &[barbers]), [mine]);
+        assert_eq!(lost_hair(&w, &[barbers], &[mine], &[]), [], "somebody chose another one");
+    }
+
+    #[test]
+    fn what_is_not_drawn_any_more_is_found() {
+        let on: Vec<Item> = (1..=5).map(|hash| Item { hash, variant: 0 }).collect();
+        let mut s = Seen::default();
+        assert_eq!(s.gone(&on, &[1, 2, 3, 4]), [], "5 never was");
+        assert_eq!(s.gone(&on, &[1, 2, 3]), [4]);
+        assert_eq!(s.gone(&on, &[1]), [], "the whole character is out of the picture");
+        assert_eq!(s.gone(&on, &[1, 2, 3, 5]), [4]);
+        assert_eq!(s.gone(&on[1..], &[2, 3, 5]), [], "under something else now, perhaps");
     }
 
     #[test]

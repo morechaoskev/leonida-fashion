@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Writes ArtData.hx: the pictures on the buttons and the title, as shapes the movie draws by itself.
+"""Writes ArtData.hx: the pictures on the buttons, as shapes the movie draws by itself.
 
-    python3 make_art.py <fluentui-emoji> <@phosphor-icons/web/src> <folder with Unbounded.ttf and MrDafoe.ttf>
+    python3 make_art.py <fluentui-emoji> <@phosphor-icons/web/src>
 
 The shapes are from Microsoft's Fluent Emoji (MIT, https://github.com/microsoft/fluentui-emoji), three
 from Phosphor (MIT), and a few drawn here. Only the shapes: every color becomes one of a few tones by how
@@ -23,7 +23,6 @@ import pathops
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.svgLib.path.parser import parse_path
 from fontTools.ttLib import TTFont
-from fontTools.varLib import instancer
 
 from art_list import DRAWN, FLUENT, PHOSPHOR
 
@@ -284,7 +283,7 @@ def glyph(folder, style, name):
 
 
 def main():
-    folder, phosphor, fonts = sys.argv[1:4]
+    folder, phosphor = sys.argv[1:3]
     made = {}
     for name, (source, *more) in FLUENT.items():
         options = more[0] if more else {}
@@ -299,11 +298,9 @@ def main():
         assert not re.search(r'["\\$]', line.split("|")[1].replace("$", "")), line[:40]
     count = sum(len(re.findall(r"[^a-z]{4}", l.split("|")[1])) for l in lines)
     print(f"{len(lines)} pictures, {count} points, {sum(map(len, lines))} characters, most: {max(lines, key=len).split('|')[0]} {max(map(len, lines))}")
-    logo = [*letters(f"{fonts}/Unbounded.ttf", "WARDROBE", 900), "-", *letters(f"{fonts}/MrDafoe.ttf", "Fashion", turn=5)]
     with open("ArtData.hx", "w", encoding="utf-8") as f:
         f.write("// Written by make_art.py; see there for the sources and the format.\n\nclass ArtData {\n")
-        f.write("\tpublic static var ALL = [" + ",\n\t\t".join(quoted(c) for c in chunks(lines)) + "];\n\n")
-        f.write("\tpublic static var LOGO = " + quoted("\n".join(logo)) + ";\n}\n")
+        f.write("\tpublic static var ALL = [" + ",\n\t\t".join(quoted(c) for c in chunks(lines)) + "];\n}\n")
 
 
 def quoted(text):
@@ -321,51 +318,3 @@ def chunks(lines):
     yield now
 
 
-def letters(path, text, weight=None, turn=0):
-    """The letters of a word: `where it starts,how far down|its shapes`, both in sizes of the font. Each is in
-    a box of one and a half sizes, and may reach out of its own space to the left by a quarter."""
-    font = TTFont(path)
-    if weight:
-        font = instancer.instantiateVariableFont(font, {"wght": weight})
-    glyphs, cmap, em = font.getGlyphSet(), font.getBestCmap(), font["head"].unitsPerEm
-    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
-    at, before = 0, None
-    pairs = kerning(font)
-    for letter in text:
-        name = cmap[ord(letter)]
-        at += pairs.get((before, name), 0)
-        pen = DecomposingRecordingPen(glyphs)
-        glyphs[name].draw(pen)
-        turned = [[(x * c - y * s, x * s + y * c) for x, y in contour] for contour in flatten(pen)]
-        contours = [[((x / em + 0.25) * SIZE / 1.5, (1 - y / em) * SIZE / 1.5) for x, y in contour] for contour in turned]
-        yield f"{at * c / em:.4f},{-at * s / em:.4f}|" + "".join("a" + points(p) for p in pieces(path_of(contours)))
-        at += font["hmtx"][name][0]
-        before = name
-
-
-def kerning(font):
-    """The font's distances between pairs of letters."""
-    out = {}
-    if "GPOS" not in font:
-        return out
-    table = font["GPOS"].table
-    for lookup in table.LookupList.Lookup:
-        for sub in lookup.SubTable:
-            sub = getattr(sub, "ExtSubTable", sub)
-            if sub.LookupType != 2:
-                continue
-            for i, first in enumerate(sub.Coverage.glyphs):
-                if sub.Format == 1:
-                    for pair in sub.PairSet[i].PairValueRecord:
-                        out.setdefault((first, pair.SecondGlyph), getattr(pair.Value1, "XAdvance", 0) or 0)
-                else:
-                    row = sub.Class1Record[sub.ClassDef1.classDefs.get(first, 0)].Class2Record
-                    for second in font.getGlyphOrder():
-                        value = row[sub.ClassDef2.classDefs.get(second, 0)].Value1
-                        if value and getattr(value, "XAdvance", 0):
-                            out.setdefault((first, second), value.XAdvance)
-    return out
-
-
-if __name__ == "__main__":
-    main()

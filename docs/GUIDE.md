@@ -1,4 +1,4 @@
-# Wardrobe Fashion guide
+# Leonida Fashion guide
 
 [Back to the front page](../README.md)
 
@@ -6,20 +6,20 @@
 
 It has five sections:
 
-- **Wardrobe**: what you wear now, 15 categories of clothes and jewelry, and the game's complete
-  outfits.
+- **Wardrobe**: what you wear now, your own outfits, what you wore lately, 15 categories of clothes and
+  jewelry, and the game's complete outfits.
 - **Brands**: the clothes, shoes and watches of 90 brands of the game, each brand with a page for each
   kind of thing it makes, and pages for Vice City, teams, street artists, cars and food.
 - **Characters**: everyone in the game, and the way back to yourself.
-- **Skin & body**: skin tone, hair, beards, tattoos, makeup and nails.
-- **Settings**: how clothes layer, whose clothes you see, the camera, and what is kept.
+- **Skin & body**: the shape of your body, skin tone, hair, beards, tattoos, makeup and nails.
+- **Settings**: how clothes layer, the camera, clothes for big bodies, and what is kept.
 
 | | Keyboard | Controller |
 |---|---|---|
 | Open or close | F3 | Hold View + D-pad down; with several mods, pick this one |
 | Move | Up and Down, numpad 8 and 2 | D-pad or left stick |
 | Another section, on a first page | Left and Right | D-pad left and right |
-| Another color or style, on a piece | Left and Right | D-pad left and right |
+| Another color or style, on a piece; less or more, on a slider | Left and Right | D-pad left and right |
 | Put on, take off, open | Enter | A / Cross |
 | Take off the highlighted piece | Delete | A / Cross on it |
 | Back | Backspace or Esc | B / Circle |
@@ -40,26 +40,26 @@ A category has a page for each kind of piece, and a kind has one for each type:
   sleeve and more
 - **Hoodies**: pullover, zip-up, cropped; and so on for pants, jackets, hats, hair, jewelry
 
-Those pages have what Jason and Lucia can own in the game, under its real name. What only NPCs wear is
-at the end of each kind, on a page called **From NPCs** with types of its own.
+It is one store: what Jason and Lucia can buy in the game and what only NPCs wear are on the same pages. What
+has a real name in the game comes first, then the rest by what it looks like.
 
 - **One row is one design.** Left and Right go through its colors and styles; the row says how many
-  there are. What NPCs wear has no designs: there, everything with the same shape is one row, with each
-  color once. If that is the shape of one of Jason's or Lucia's designs, it is one more color in that
+  there are. The game has no designs for what only NPCs wear: there, everything with the same shape is one row,
+  with each color once. If that is the shape of one of Jason's or Lucia's designs, it is one more color in that
   row. Hundreds of plain hats in slightly different colors are a few rows that way. The ones the
   menu leaves out are found by their hash.
 - **It follows who you play.** With **Only what fits my character** on, Jason has clothes cut for men and
-  Lucia has those cut for women, and so do the people you turn into. What fits everyone, like most hats
-  and glasses, always shows.
+  Lucia has those cut for women, and so do the people you turn into. Jewelry, glasses, hats and bags don't
+  lie on the body, so both have all of them. Where the game has one version for him and one for her, each
+  gets their own.
 - **Color** is the first row of a longer list. Left and Right on it show only what there is in black,
   red, gold and so on.
-- **Show clothes of** in the settings decides whose clothes you see:
+- **Show clothes for** in the settings:
 
 | | |
 |---|---|
-| **NPCs too** (at first) | Jason's and Lucia's clothes, and what NPCs with bodies like theirs wear. |
+| **Usual bodies** (at first) | Everything for bodies like Jason's and Lucia's. |
 | **Big bodies too** | Adds pages called For big bodies. Those clothes are made for very heavy people and stand off everyone else, so they are for body mods. |
-| **Jason & Lucia** | Only the main characters' clothes. |
 
 Tattoos, makeup and nails always show: they fit everyone. Clothes made for children are in none of the
 lists.
@@ -69,8 +69,10 @@ lists.
 The game doesn't have real brands but its own, and many of them are a joke about a real one. A brand's row
 says which one players and the press see in it, like Nike for Eris, and typing `nike` finds Eris too.
 31 of the 90 have such a note. It is their reading, not something the game says; the sources are at the
-top of `src/brands.rs`. The brand of a piece comes from the name the game sells it under, so clothes
-that only NPCs wear have none.
+top of `src/brands.rs`. The brand of a piece comes from the name the game sells it under. What only
+NPCs wear has no name in the game, so its brand is known only where it has the same logo on it as something
+with a name. That is so for 248 pieces up to now. Many others, also some with a logo you can read, are not on
+their brand's page yet.
 
 The pictures and the lettering of the brands are drawn for this mod. They are neither the game's logos nor
 those of real companies.
@@ -78,8 +80,32 @@ those of real companies.
 ### Names and types
 
 The mod goes by names, not by pictures. The type comes from the design's name, from what the game's
-data says about it, and from the file name of its 3D model, which also tells whose body it is made for.
-A few pieces say nothing about themselves; those are under **Others**.
+data says about it, and from the file name of its 3D model, which also tells whose body it is made for and
+often how it is cut: baggy jeans, a hoop earring, an open jacket. A few pieces say nothing about themselves;
+those are under **Others**. A few names were given by looking at the piece, like the skeleton jacket by
+Bigness; they are in `tools/seen.txt`. Jewelry of story characters and celebrities has their name in front, like "Kodak
+Black: Big pendant necklace". Typing a name finds the rest of what they wear, too, and their tattoos.
+
+### My outfits
+
+**My outfits** on the first page saves everything you have on, tattoos and hair too, as Outfit 1, 2, 3 and
+so on. Open one to put it on, to save what you wear now over it, or to delete it. Each character has their
+own.
+
+**Recently worn** below it has the last pieces you put on, the newest first, also those you took off again.
+
+### Body shape
+
+**Skin & body → Body shape** has a slider for weight and one for muscle, and ready-made bodies: skinny,
+fit, strong, huge, curvy, chubby, heavy. Under them are sliders for chest, belly, hips, legs, arms and back. Left and Right
+move one, Enter puts it back in the middle, and **Back to your own body** does that with all of them. The
+shape is kept for each character and goes with every outfit.
+
+### Tattoos of anyone
+
+**Skin & body → Tattoos → By character** has 1,480 people of the game who have tattoos, story characters
+first. Pick one and put on **All of their tattoos**, or only some. One full set is on at a time: the next
+one takes it off, along with other tattoos that cover the whole body. Single tattoos stay and add up.
 
 ### Trying on
 
@@ -184,7 +210,9 @@ start, so the switch doesn't show. Some limits:
   you, so that you can always get back into your game.
 
 **Your clothes.** What you put on is remembered for each character, and comes back after loading,
-dying and switching between Jason and Lucia. **Keep my clothes** has three ways:
+dying and switching between Jason and Lucia. If the game drops a piece, your hair or your beard later on,
+like after a cutscene or in a lot of traffic, that goes back on within a few seconds. **Keep my clothes** has
+three ways:
 
 | | |
 |---|---|
@@ -204,36 +232,35 @@ keeping both characters and clothes.
 
 | Category | Pieces | What is in it |
 |---|---:|---|
-| Tops | 8,100 | T-shirts, shirts, tank tops, hoodies, sweatshirts |
-| Jackets & coats | 1,160 | Jackets, coats, gilets, vests |
-| Pants, shorts & skirts | 5,640 | Pants, shorts, skirts, leggings |
-| Dresses & full outfits | 892 | Dresses, full-body outfits, bodysuits, costumes |
-| Underwear & swimwear | 2,313 | Bras, underwear, swimsuits |
-| Shoes, boots & socks | 4,825 | Shoes, boots, socks |
-| Hats & headwear | 4,687 | Hats, bandanas, helmets, headphones, wigs |
-| Hair | 3,560 | Hairstyles, hair colors, body hair |
-| Beards, brows & lashes | 3,114 | Beards, mustaches, stubble, eyebrows, eyelashes |
-| Tattoos | 4,611 | Arms, hands, torso, back, neck, face, legs, whole body |
+| Tops | 8,119 | T-shirts, shirts, tank tops, hoodies, sweatshirts |
+| Jackets & coats | 1,157 | Jackets, coats, gilets, vests |
+| Pants, shorts & skirts | 5,698 | Pants, shorts, skirts, leggings |
+| Dresses & full outfits | 905 | Dresses, full-body outfits, bodysuits, costumes |
+| Underwear & swimwear | 2,314 | Bras, underwear, swimsuits |
+| Shoes, boots & socks | 4,839 | Shoes, boots, socks |
+| Hats & headwear | 4,467 | Hats, bandanas, helmets, headphones, wigs |
+| Hair | 3,658 | Hairstyles, hair colors, body hair |
+| Beards, brows & lashes | 3,161 | Beards, mustaches, stubble, eyebrows, eyelashes |
+| Tattoos | 5,226 | Arms, hands, torso, back, neck, face, legs, whole body |
 | Jewelry & watches | 2,864 | Necklaces, watches, rings, bracelets, piercings, grills |
 | Glasses & goggles | 3,502 | Sunglasses, glasses, goggles |
 | Masks & face wraps | 652 | Masks, face wraps |
 | Gloves | 289 | Gloves |
-| Bags & backpacks | 413 | Backpacks |
+| Bags & backpacks | 143 | Backpacks |
 | Belts, ties & suspenders | 305 | Belts, buckles, ties, suspenders |
-| Makeup | 1,644 | Lipstick, eyeliner, eyeshadow, blush |
-| Nails | 438 | Fingernails, toenails |
+| Makeup | 1,886 | Lipstick, eyeliner, eyeshadow, blush |
+| Nails | 437 | Fingernails, toenails |
 | Armor & holsters | 217 | Body armor, holsters, loadouts |
-| Badges, patches & extras | 237 | Badges, patches, pins, aprons, towels |
+| Badges, patches & extras | 238 | Badges, patches, pins, aprons, towels |
 
-That is what the mod found in the running game (version 1.0.2.1): 49,463 pieces, with every color of a
-design counted as one. 24,067 are for Jason and Lucia, 24,987 are what only NPCs wear and 409 are for big
-bodies. The menu shows about 7,500 rows for Jason and as many for Lucia, because all colors of a design
-share one and the other body's clothes are hidden.
+That is what version 0.6.0 lists for game version 1.0.2.1: about 50,000 pieces, with every color of a design
+counted as one. 417 of them are for big bodies. The menu shows about 8,400 rows for Jason and as many for Lucia,
+because all colors of a design share one and the other body's clothes are hidden.
 
 ## The hash files
 
 On its first start, and whenever you choose **Save the hash files** in the settings, the mod writes 22 text files
-to `%LOCALAPPDATA%\WardrobeFashion\mods\viper-wardrobe-fashion\hashes\`: one per category, `outfits.txt`
+to `%LOCALAPPDATA%\LeonidaFashion\mods\viper-wardrobe-fashion\hashes\`: one per category, `outfits.txt`
 and `summary.txt`. Each line is one piece, with tabs in between, so the files open in Excel too:
 
 | Hash | Name | Brand | Color | Place | Worn by | Made for | Styles | Game name | Comes with |
@@ -248,15 +275,16 @@ version stay as they are until you save them again.
 ## Good to know
 
 - **Not every name is a real one.** What Jason and Lucia can own mostly has the name and color the game
-  sells it under. The rest, like NPC clothes and tattoos, is named after what the game's data says about
-  it: color, material, style, kind. It doesn't say what a tattoo shows.
+  sells it under. The rest is named after what the game's data and file names say about it: cut, color,
+  material, style, kind. They don't say what a tattoo shows, so those of NPCs have a number; **By character**
+  finds them by who has them.
 - **What is left out:** about 11,000 pieces: heads, bodies, skin, wounds and dirt, which are not
   clothing or styling, and everything made for children.
 - **If the mod's own screen doesn't load,** the same menu appears in VIper's look, with a page for the
   styles of a piece.
 - **After a game update,** the mod may say that this version isn't supported yet. It checks the game's
   code before it reads or calls anything, and does nothing if that has changed.
-- **If something goes wrong,** two logs say why. They are in `%LOCALAPPDATA%\WardrobeFashion\mods`:
+- **If something goes wrong,** two logs say why. They are in `%LOCALAPPDATA%\LeonidaFashion\mods`:
   `viper-wardrobe-fashion-loader.log` is about the start, `viper-wardrobe-fashion.log` about the mod
   itself. If neither is there, nothing loaded the file: check the folder and **Native mods**. Settings are in `viper-wardrobe-fashion\settings.toml`,
   and what is kept is in `store.txt` next to it. With the game closed, you can delete either one to start
@@ -265,7 +293,7 @@ version stay as they are until you save them again.
 ## With VIper
 
 The file works next to [VIper](https://github.com/viper-community/viper) as it is, whatever other mods
-VIper runs. If VIper has a copy of Wardrobe Fashion as well (`viper_wardrobe_fashion.dll` in
+VIper runs. If VIper has a copy of the mod as well (`viper_wardrobe_fashion.dll` in
 `%LOCALAPPDATA%\VIper\mods`), the newer of the two runs. The settings and looks which that copy has kept
 for you are copied into this mod's own folder at the first start, so you can take it out of VIper, or
 VIper off your PC, and lose nothing.
@@ -275,10 +303,13 @@ only in `%LOCALAPPDATA%\VIper\mods`; in `vodka\mods` nothing starts it.
 
 ## Tested
 
-**What was tried in the real game** (version 1.0.2.1, VODKA 0.9.2, one PC, VIper switched off): v0.5.0
-loads from VODKA's `mods` folder and from VISE's `plugins` folder, and F3 opens the menu with both. Three
-chains stayed on together, the brand pages open, Jason turned into Lucia, who then got women's clothes in
-the menu and put on a dress, and Lucia turned into Drequan. The game kept 56 to 60 pictures a second with
-the menu open. With v0.4.1, up to six necklaces, two watches (on the same wrist) and a T-shirt with a
-hoodie over it stayed on together. Other mods that dress or swap the player were not tried together with
-this one.
+**What was tried in the real game** (version 1.0.2.1, VODKA 0.9.2, one PC, VIper switched off): v0.6.0, an
+hour before its last changes, with Jason. The looks saved under the old name came along, his hair, a necklace
+and Kodak Black's chain stayed on, the sliders and ready-made bodies changed his shape, he wore the tattoos of
+three characters and then had his own again, and a saved outfit came back whole: 37 of 37 pieces. Lucia tried
+on dresses. The game kept 60 pictures a second with the menu open. **What was changed after that has only passed the automatic
+checks so far:** clothes of NPCs on the same pages as the others, new names for some shoes and jackets, more
+pieces in the lists, the way back to your own body, and that some sunglasses came off again after a moment.
+Earlier versions: v0.5.1 kept Lucia's underwear on, v0.5.0 also loaded from VISE's `plugins` folder and turned
+Jason into Lucia, and v0.4.1 kept six necklaces, two watches and a T-shirt under a hoodie on together. Other
+mods that dress or swap the player were not tried together with this one.

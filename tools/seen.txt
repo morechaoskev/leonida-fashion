@@ -1,0 +1,16 @@
+# What the game has no name for, named by looking at it: the words on a shirt, the straps of a shoe. Read by
+# make_designs.py. Written by hand.
+#
+# place|page|body|name|hash color|hash color|...
+#
+# A small letter for the body (m, w, a) means that everything of this shape is it, a capital one (M, W, A) that
+# only these pieces are: others of the same shape have another print or none.
+T-shirts|Long sleeve|M|Adorn Los Santos Long Sleeve Top|6550EB07 White & Black
+T-shirts|V-neck|M|Adorn 1979 V-Neck T-Shirt|4BAAE1AD Black & White
+Jackets|Leather & biker|m|Bigness Skeleton Racer Jacket|DDD0A6F5 Cream|4C919E47 White, Light Gray & Black
+Shoes|High tops|m|Eris Rook 5 High|7FEDDD94 Beige & Brown|92A55D15 Beige & Brown 2|D49FEA63 Beige & Tan|AF2C9690 Black|01C8EA3C Black & Charcoal|7731E8B7 Black & Rust|E4144165 Black 2|1D3AAAB0 Brown|924F1DEC Brown 2|A5AF0591 Gray & Charcoal|B152DBF3 Grey|6DF4A9BD Light Gray & White|931F78C9 Navy|F5DDE4F8 Olive|F7F13C64 Sage & Dark Sage|AA5CADBC Tan & Brown|05208211 White|1446205C White 2|268DC4EB White 3|4C4E0684 White 4|4F34DC7D White 5|9EF317D8 White 6|9FE1B911 White 7|E2743E25 White 8|77F69329
+Shoes|High tops|m|Three-Strap Velcro High Tops|1CE01697|25FD1F01|3FB27E20
+Shoes|High tops|m|Velcro Strap High Tops|7EF4B1CA Black|B56BC219 Black 2|CC3EA164 Black 3|6C0FD722 Blue|F93DCBB2 Blue 2|6E8E0769 Brown|97732CB3 Brown 2|1D96E62C Gray|2C14E54F Gray 2|6D76F8DD Gray 3|91099A11 Gray 4|33A10D80 Khaki|C01AF33A Khaki 2|47829751 Navy|CF83BF50 Navy 2|41F88752 Olive|8032B8E2 Olive 2|AA7AD246 Red|C785CA7F Red 2|0FA67FA5 Tan, Beige & White|74839069 White|89AA0962 White 2|A7601CE3 White 3|D621BB96 White 4|E735C252 White 5|C97AFF86|EB1B5FB1|EC493F0A
+Shoes|Low tops|m|Two-Strap Velcro Sneakers|1CB6ABD6 Black|5AD148F9 Black 2|EC814ECD Black 3|07138DD6 Blue|00F654FF Blue-grey & Light Blue|031AFC92 Brown|5A6E6AEA Brown 2|9F257378 Brown 3|23945B91 Burgundy|2EFA47C6 Gray|45FAEEDB Gray 2|4A6B0774 Gray 3|AFFC92D7 Gray 4|08699F0C Khaki|5C5F1900 Khaki 2|C44873A8 Navy|E0F63F47 Navy 2|3258D74B Olive|7DB935B7 White|82C86F01 White 2|64503152|F808CA61
+Shoes|Sneakers|m|Center Seam Sneakers|0FAF5D98 Black|1F3144D9 Black & Brown|F0482D15 Black & Brown 2|1E4D94B9 Black & Gray|80294F81 Black & Gray 2|311EA06C Black & Light Gray|31824065 Black 2|2B141465 Blue|1DC4B1BA Blue & Gray|62851379 Blue & Gray 2|CE897705 Blue & Gray 3|E06731AC Blue & Green|E478072A Blue 2|7C232FD0 Brown|52F5E747 Brown & White|E6FD386D Brown & White 2|CA53A79D Glossy Red|3E56F366 Gray & White|8B790171 Gray & White 2|EE78D6A2 Gray & White 3|F6334849 Gray & White 4|D60EEA58 Grey|B446413D Khaki|9DB319D5 Khaki & Green|D8D84D35 Light Gray & Gray|D1EF014C Navy|3956B0EA Olive|4DC45AD6 Olive & Black|6CDB058B Olive & Khaki|A7559349 Orange & Gray|8ECD3188 Red & Gray|A18B867D Red & Gray 2|707DF153 Style|1DA1F981 White|105B62AD White & Light Gray|876942A6 White & Light Gray 2|66C1C880|7266CE5F
+Shoes|Runners & trainers|m|Light Cross Trainers|08E97487 Black|36B4D021 Black 2|7C7F5CB9 Black 3|A21AA6EB Black 4|220C26D0 Grey|2647AF4B Grey 2|4D7AFDAD Grey 3|6FD3C25E Grey 4|D6A69002 Grey 5|BE2ACDE8 Navy|1B53195E White|33434154

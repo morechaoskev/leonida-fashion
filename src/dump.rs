@@ -81,7 +81,7 @@ fn outfits(w: &Wardrobe) -> String {
 
 fn summary(w: &Wardrobe) -> String {
     let t = w.totals;
-    let mut out = format!("Wardrobe Fashion {} by {}\n\n", env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_AUTHORS"));
+    let mut out = format!("Leonida Fashion {} by {}\n\n", env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_AUTHORS"));
     out += &format!("{} pieces in the menu; {} of them are loaded in the game right now,\n", count(t.listed), count(t.live));
     out += "the others come with NPCs and are loaded when you put them on.\n";
     let groups = [
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn the_message_says_where_the_files_are() {
-        assert_eq!(from_app_data("C:\\Users\\player\\AppData\\Local\\WardrobeFashion\\"), "AppData\\Local\\WardrobeFashion");
+        assert_eq!(from_app_data("C:\\Users\\player\\AppData\\Local\\LeonidaFashion\\"), "AppData\\Local\\LeonidaFashion");
         assert_eq!(from_app_data("D:\\VIper\\"), "D:\\VIper");
         assert_eq!(from_app_data(""), "");
     }

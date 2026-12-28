@@ -192,7 +192,7 @@ const PICTURES: &[(&str, &str, &str, u8)] = &[
     ("Masks", "Hockey masks", "goblin", ANY),
     ("Masks", "Diving & tactical", "diving", ANY),
     ("Face wraps", "", "ninja", ANY),
-    ("Loot bags", "", "luggage", ANY),
+    ("Stash bags", "", "luggage", ANY),
     ("Bag straps", "", "purse", ANY),
     ("Belts & attachments", "", "belt", ANY),
     ("Belt buckles", "", "belt", ANY),

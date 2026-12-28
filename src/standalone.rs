@@ -39,6 +39,8 @@ macro_rules! say {
 pub struct Standalone {
     /// The name of the `.asi`, of its `.toml` and of its folder in `%LOCALAPPDATA%`.
     pub name: &'static str,
+    /// The name it had before. That file may still be there too, and what it saved comes along.
+    pub was: Option<&'static str>,
     /// The package's name, which names the mod's own folder and log.
     pub package: &'static str,
     /// The DLL's name when VIper runs the same mod.
@@ -47,7 +49,7 @@ pub struct Standalone {
     /// this file and VIper's copy of the mod tell which of them is newer.
     pub version: u32,
     /// Which of the mods in the game this is. VIper's own count from 0, so each mod with this
-    /// loader has a number of its own from 0x70 (Wardrobe Fashion 0x70, Leonida Customs 0x71).
+    /// loader has a number of its own from 0x70 (Leonida Fashion 0x70, Leonida Customs 0x71).
     pub slot: u16,
 }
 
@@ -261,12 +263,15 @@ unsafe extern "system" fn stop() {
 unsafe fn start(module: H) {
     DisableThreadLibraryCalls(module);
     MODULE.store(module as usize, Relaxed);
-    // The same mod may be in two folders; the first one runs.
-    let mut name = Path::new();
-    let _ = write!(name, "Local\\{}-{}", MOD.name, GetCurrentProcessId());
-    let one = CreateMutexW(null_mut(), 0, name.ptr());
-    if !one.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
-        CloseHandle(one);
+    // The same mod may be in two folders, or there under its old name as well; the first one runs.
+    if !is_first(MOD.name) {
+        return;
+    }
+    if let Some(was) = MOD.was.filter(|was| !is_first(was)) {
+        let mut log = Log::new();
+        log.open();
+        say!(log, "{was}.asi is an older version of this mod and runs already, so this one doesn't: delete that file");
+        log.close();
         return;
     }
     // The game will call into this file, so it stays for as long as the process does.
@@ -276,6 +281,18 @@ unsafe fn start(module: H) {
     if !t.is_null() {
         CloseHandle(t);
     }
+}
+
+/// Whether nothing in this process has taken a name yet. Now this file has.
+unsafe fn is_first(name: &str) -> bool {
+    let mut text = Path::new();
+    let _ = write!(text, "Local\\{name}-{}", GetCurrentProcessId());
+    let one = CreateMutexW(null_mut(), 0, text.ptr());
+    let is_taken = !one.is_null() && GetLastError() == ERROR_ALREADY_EXISTS;
+    if is_taken {
+        CloseHandle(one);
+    }
+    !is_taken
 }
 
 unsafe extern "system" fn thread(_: H) -> u32 {
@@ -600,18 +617,29 @@ unsafe fn home() -> Path {
     to
 }
 
-/// What the mod saved while VIper started it comes along, once.
+/// What the mod saved under its old name, or else while VIper started it, comes along, once.
 unsafe fn bring_saves(home: &Path, log: &mut Log) {
-    let (mut from, mut to) = (viper_home(), *home);
-    for p in [&mut from, &mut to] {
-        let _ = write!(p, "mods\\{}", MOD.package);
-    }
-    if exists(&to) || !exists(&from) {
+    let saves = |mut home: Path| {
+        let _ = write!(home, "mods\\{}", MOD.package);
+        home
+    };
+    let to = saves(*home);
+    if exists(&to) {
         return;
     }
-    let mut files = 0;
-    copy_folder(&from, &to, 2, &mut files);
-    say!(log, "copied {files} saved files from {from}");
+    let before = MOD.was.map(|was| {
+        let mut p = local();
+        let _ = write!(p, "{was}\\");
+        p
+    });
+    for from in [before, Some(viper_home())].into_iter().flatten().map(saves) {
+        if exists(&from) {
+            let mut files = 0;
+            copy_folder(&from, &to, 2, &mut files);
+            say!(log, "copied {files} saved files from {from}");
+            return;
+        }
+    }
 }
 
 /// Copies a folder with the folders in it, `deep` levels down.
@@ -694,12 +722,15 @@ static mut SETTINGS: [u8; CONFIG_SIZE] = [0; CONFIG_SIZE];
 /// Tells the mod where everything is.
 unsafe fn fill(game: &Mapped, log: &mut Log) -> Result<(), &'static str> {
     let home = home();
-    let mut mine = folder_of(MODULE.load(Relaxed) as H);
-    let _ = write!(mine, "{}.toml", MOD.name);
+    let beside = |name: &str| {
+        let mut p = folder_of(MODULE.load(Relaxed) as H);
+        let _ = write!(p, "{name}.toml");
+        p
+    };
     let mut theirs = viper_home();
     let _ = write!(theirs, "mods\\{}.toml", MOD.dll.strip_suffix(".dll").unwrap_or(MOD.dll));
     let mut config: &[u8] = &[];
-    for p in [&mine, &theirs] {
+    for p in [Some(beside(MOD.name)), MOD.was.map(beside), Some(theirs)].iter().flatten() {
         match read_file(p, &mut *addr_of_mut!(SETTINGS)) {
             None => continue,
             Some(n) if n > CONFIG_SIZE => say!(log, "{p} is over {CONFIG_SIZE} bytes and isn't used"),

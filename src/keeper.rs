@@ -29,6 +29,30 @@ use crate::wardrobe::Wardrobe;
 const WHO: [&str; 2] = ["character.0", "character.1"];
 const LOOK: &str = "look.";
 const STARTS: &str = "starts";
+/// Every piece the player had on lately, the newest first.
+const RECENT: &str = "recent";
+/// The outfits the player saved: `saved.<character>.<number>`.
+const SAVED: &str = "saved.";
+
+fn saved_key(model: Model, n: u32) -> String {
+    format!("{SAVED}{:016X}.{n}", model.hash())
+}
+const MOST_RECENT: usize = 60;
+
+/// Puts what is new in `on` before what was already listed, and lists what was on. Only what the menu
+/// has: not the skin, for example.
+fn recall(recent: &mut Vec<u32>, before: &[Item], on: &[Item], is_listed: impl Fn(u32) -> bool) {
+    let was = |h: u32| before.iter().any(|b| b.hash == h);
+    for i in on.iter().rev().filter(|i| is_listed(i.hash) && !crate::wardrobe::is_default_underwear(i.hash)) {
+        if !was(i.hash) {
+            recent.retain(|h| *h != i.hash);
+            recent.insert(0, i.hash);
+        } else if !recent.contains(&i.hash) {
+            recent.push(i.hash);
+        }
+    }
+    recent.truncate(MOST_RECENT);
+}
 
 /// How often [`Keeper::tick`] should be called.
 pub const EVERY_MS: u64 = 500;
@@ -42,6 +66,9 @@ const CALM_MS: u64 = 60_000;
 /// How often the same thing is tried, and how long to wait before the next time.
 const TRIES: u8 = 3;
 const PAUSE_MS: u64 = 3_000;
+/// Hair that is gone for this long is put back, with a longer break after every time.
+const GONE_MS: u64 = 2_000;
+const HAIR_TRIES: u8 = 6;
 /// The game dresses the bodies it makes. One that is still bare after this gets the kept clothes.
 const BARE_MS: u64 = 6_000;
 /// A story part that needs the main character's own body is over after this long, or once the
@@ -143,6 +170,11 @@ impl Watch {
         self.next = 0;
     }
 
+    /// All the tries again, for what is left to look after.
+    fn again(&mut self) {
+        (self.done, self.tries, self.next, self.right) = (false, 0, 0, None);
+    }
+
     fn step(&mut self, now: u64, seen: Seen, keep: Keep) -> Step {
         let age = now.saturating_sub(self.since);
         if age < SETTLE_MS {
@@ -159,6 +191,12 @@ impl Watch {
             return if is_time { Step::Cover } else { Step::Nothing };
         }
         if self.done {
+            // What goes missing long after the last time is something new, and gets all the tries.
+            if seen.right != Some(true) {
+                self.right = None;
+            } else if now.saturating_sub(*self.right.get_or_insert(now)) >= CALM_MS {
+                self.tries = 0;
+            }
             return Step::Nothing;
         }
         match seen.right {
@@ -183,11 +221,44 @@ impl Watch {
                     self.done = true;
                     return Step::GiveUp;
                 }
+                // Right after loading, clothes can take a while to show: every break is longer.
+                self.next = now + (PAUSE_MS << self.tries);
                 self.tries += 1;
-                self.next = now + PAUSE_MS;
                 Step::Dress
             }
         }
+    }
+}
+
+/// Looks after something of one body the game can lose at any time, however long ago it was dressed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Lost {
+    /// Since when it is gone, and since when everything is there.
+    gone: Option<u64>,
+    fine: Option<u64>,
+    tries: u8,
+    next: u64,
+}
+
+impl Lost {
+    /// Whether to do something about it now. Every break is twice as long as the one before, so what
+    /// had no room while the game was busy comes back later.
+    fn step(&mut self, now: u64, is_gone: bool) -> bool {
+        if !is_gone {
+            self.gone = None;
+            if now.saturating_sub(*self.fine.get_or_insert(now)) >= CALM_MS {
+                *self = Lost { fine: self.fine, ..Lost::default() };
+            }
+            return false;
+        }
+        self.fine = None;
+        let since = *self.gone.get_or_insert(now);
+        if now < since + GONE_MS || now < self.next || self.tries == HAIR_TRIES {
+            return false;
+        }
+        self.tries += 1;
+        self.next = now + (PAUSE_MS << self.tries);
+        true
     }
 }
 
@@ -199,12 +270,43 @@ struct State {
     refused: [Option<(Model, u8)>; 2],
     /// The clothes each character was given.
     looks: Vec<(Model, Vec<Item>)>,
+    recent: Vec<u32>,
+    /// The clothes kept by an earlier version are in it too.
+    is_recent_whole: bool,
+    saved: Vec<(Model, u32, Vec<Item>)>,
     watch: Watch,
+    /// The hair and beard of this body, and what the game doesn't draw any more.
+    hair: Lost,
+    unseen: Lost,
+    seen: dress::Seen,
     /// Since when the player has been in control after the start, until that start is a good one.
     trying: Option<u64>,
     started: bool,
+    /// A cutscene ran since the clothes were last looked at.
+    scene: bool,
     /// Something to tell the player once they can read it.
     say: Option<String>,
+}
+
+impl State {
+    /// Once it is known what the pieces are.
+    fn complete_recent(&mut self, w: &Wardrobe) {
+        if self.is_recent_whole || w.is_empty() {
+            return;
+        }
+        self.is_recent_whole = true;
+        let is_listed = |h| w.is_listed(h);
+        self.recent.retain(|h| is_listed(*h));
+        for (_, items) in &self.looks {
+            recall(&mut self.recent, items, items, is_listed);
+        }
+    }
+
+    /// Another body, or the same one built again.
+    fn anew(&mut self, now: u64) {
+        self.watch = self.watch.anew(now);
+        (self.hair, self.unseen, self.seen) = Default::default();
+    }
 }
 
 /// Clones share one state.
@@ -228,9 +330,22 @@ fn read_look(text: &str) -> Vec<Item> {
     text.split(',').filter_map(item).collect()
 }
 
+/// Whether everything on is wanted, and something wanted is not on.
+fn only_lost(on: &[Item], want: &[Item]) -> bool {
+    on.iter().all(|i| want.iter().any(|w| w.hash == i.hash)) && want.iter().any(|w| !on.iter().any(|i| i.hash == w.hash))
+}
+
+/// What the game took off, if it did nothing else.
+fn lost_of(on: &[Item], want: &[Item]) -> Vec<Item> {
+    match only_lost(on, want) {
+        true => want.iter().filter(|w| !on.iter().any(|i| i.hash == w.hash)).copied().collect(),
+        false => Vec::new(),
+    }
+}
+
 /// What a character should have on: the kept clothes. A main character's head and the marks on it
 /// are the story's: those stay as they are now.
-fn wanted(w: &Wardrobe, look: &[Item], now: &[Item], is_lead: bool) -> Vec<Item> {
+pub fn wanted(w: &Wardrobe, look: &[Item], now: &[Item], is_lead: bool) -> Vec<Item> {
     if !is_lead {
         return look.to_vec();
     }
@@ -264,6 +379,16 @@ impl Keeper {
         s.started = true;
         s.watch = Watch::new(g.now_ms());
         s.looks = store.with_prefix(LOOK).iter().filter_map(|(k, v)| Some((hash(k)?, read_look(v)))).filter(|l| !l.1.is_empty()).collect();
+        s.saved = store
+            .with_prefix(SAVED)
+            .iter()
+            .filter_map(|(k, v)| {
+                let (model, n) = k.strip_prefix(SAVED)?.split_once('.')?;
+                Some((hash(model)?, n.parse().ok()?, read_look(v)))
+            })
+            .collect();
+        s.saved.sort_by_key(|o| o.1);
+        s.recent = store.get(RECENT).map(|v| v.split(',').filter_map(|h| u32::from_str_radix(h.trim(), 16).ok()).collect()).unwrap_or_default();
         if !settings.keep_character {
             return;
         }
@@ -311,14 +436,44 @@ impl Keeper {
         }
     }
 
+    /// The numbers and pieces of the outfits saved for a character.
+    pub fn saved(&self, model: Model) -> Vec<(u32, Vec<Item>)> {
+        self.0.borrow().saved.iter().filter(|o| o.0 == model).map(|o| (o.1, o.2.clone())).collect()
+    }
+
+    /// Saves an outfit as number `n`, or as a new one. Returns its number.
+    pub fn save_outfit(&self, g: &Game<'_>, model: Model, n: Option<u32>, items: Vec<Item>) -> viper::Result<u32> {
+        let n = n.unwrap_or_else(|| self.saved(model).last().map_or(1, |o| o.0 + 1));
+        let store = g.store();
+        store.set(&saved_key(model, n), write_look(&items))?;
+        store.save()?;
+        let mut s = self.0.borrow_mut();
+        s.saved.retain(|o| (o.0, o.1) != (model, n));
+        s.saved.push((model, n, items));
+        s.saved.sort_by_key(|o| o.1);
+        Ok(n)
+    }
+
+    pub fn delete_outfit(&self, g: &Game<'_>, model: Model, n: u32) -> viper::Result<()> {
+        let store = g.store();
+        store.remove(&saved_key(model, n));
+        store.save()?;
+        self.0.borrow_mut().saved.retain(|o| (o.0, o.1) != (model, n));
+        Ok(())
+    }
+
+    /// The pieces the player had on lately, the newest first.
+    pub fn recent(&self) -> Vec<u32> {
+        self.0.borrow().recent.clone()
+    }
+
     pub fn kept(&self) -> [Option<Model>; 2] {
         self.0.borrow().kept
     }
 
     /// The game gave the player another body, or brought them back to life.
     pub fn new_body(&self, g: &Game<'_>) {
-        let mut s = self.0.borrow_mut();
-        s.watch = s.watch.anew(g.now_ms());
+        self.0.borrow_mut().anew(g.now_ms());
     }
 
     /// From now on a main character is `who`, also after loading; `None`: themselves. If the game
@@ -413,9 +568,10 @@ impl Keeper {
         if !self.0.borrow().started {
             return;
         }
+        self.0.borrow_mut().complete_recent(w);
         self.build_kept(g);
         while let Some((model, items)) = dresser.take_news() {
-            self.remember(g, model, items);
+            self.remember(g, model, items, w, &dresser.previous());
         }
         if let Some(model) = people.take_news() {
             let was_kept = self.kept().contains(&Some(model));
@@ -426,12 +582,22 @@ impl Keeper {
             // Whom the player chose themselves gets all the tries.
             s.watch = if was_kept { s.watch.anew(now) } else { Watch::new(now) };
         }
+        // A cutscene builds the character again, hair and all: look after them like after loading.
+        if g.cutscene_active() {
+            self.0.borrow_mut().scene = true;
+        }
         // Ask who the main character is while it can be told.
         let lead = people.lead(g, self.kept());
         if !dress::is_calm(g) {
             return;
         }
         let now = g.now_ms();
+        {
+            let mut s = self.0.borrow_mut();
+            if core::mem::take(&mut s.scene) {
+                s.anew(now);
+            }
+        }
         self.count_start(g, now);
         if w.is_empty() || dresser.is_busy() || people.coming().is_some() || people.is_looking() {
             return;
@@ -446,9 +612,22 @@ impl Keeper {
         if missing.is_none() && !w.is_whole(&on, is_lead) && (is_lead || is_new) {
             return;
         }
-        let want = look.map(|l| dresser.possible(g, wanted(w, &l, &on, is_lead), &on));
+        let want = look.as_ref().map(|l| dresser.possible(g, wanted(w, l, &on, is_lead), &on));
         let right = want.as_ref().map(|want| fast::same(want, &on));
+        // The game sometimes takes a piece off later on, like one of two chains. If all it did was
+        // take things off, they go back on.
+        if right == Some(false) && want.as_ref().is_some_and(|want| only_lost(&on, want)) {
+            let watch = &mut self.0.borrow_mut().watch;
+            if watch.tries < TRIES {
+                watch.done = false;
+            }
+        }
         let step = self.0.borrow_mut().watch.step(now, Seen { missing, right }, settings.keep_clothes);
+        // Once the clothes are fine, or are left as they are.
+        let is_settled = right == Some(true) || self.0.borrow().watch.done;
+        if let Some(look) = look.filter(|_| step == Step::Nothing && is_settled && missing.is_none() && settings.keep_clothes != Keep::Off) {
+            self.find_losses(g, now, &look, dresser);
+        }
         match step {
             Step::Nothing => {}
             Step::Become(who) => {
@@ -477,6 +656,15 @@ impl Keeper {
                 }
             }
             Step::GiveUp => {
+                // A piece that never stays on must not be the end for all the others.
+                let gone = want.as_deref().map(|want| lost_of(&on, want)).unwrap_or_default();
+                if !gone.is_empty() {
+                    let list = gone.iter().map(|i| format!("{:08X}", i.hash)).collect::<Vec<_>>().join(" ");
+                    viper::log!("{list} didn't stay on {TRIES} times; looking after the rest");
+                    dresser.do_without(g, gone);
+                    self.0.borrow_mut().watch.again();
+                    return;
+                }
                 viper::log!("the game changed the clothes {TRIES} times in a row; leaving them");
                 if settings.keep_clothes == Keep::Always {
                     dress::tell(g, "the game wants other clothes here, so yours come back after the next loading");
@@ -505,13 +693,40 @@ impl Keeper {
         }
     }
 
-    fn remember(&self, g: &Game<'_>, model: Model, items: Option<Vec<Item>>) {
+    /// The game can lose hair or stop showing something at any time, like when a lot of traffic takes
+    /// up its memory. Puts that back.
+    fn find_losses(&self, g: &Game<'_>, now: u64, look: &[Item], dresser: &Dresser) {
+        let mut s = self.0.borrow_mut();
+        let s = &mut *s;
+        let Some(lost) = dresser.losses(g, look, &mut s.seen) else { return };
+        let list = |all: &mut dyn Iterator<Item = u32>| all.map(|h| format!("{h:08X}")).collect::<Vec<_>>().join(" ");
+        let done = if s.hair.step(now, !lost.hair.is_empty()) {
+            viper::log!("hair is gone: {}; putting it back ({})", list(&mut lost.hair.iter().map(|i| i.hash)), s.hair.tries);
+            dresser.restore_hair(g, &lost)
+        } else if s.unseen.step(now, !lost.unseen.is_empty()) {
+            viper::log!("not drawn any more: {}; putting it on anew ({})", list(&mut lost.unseen.iter().copied()), s.unseen.tries);
+            // What is off after that is put back on like anything the game took off.
+            s.watch.done = false;
+            dresser.drop_unseen(g, &lost)
+        } else {
+            Ok(())
+        };
+        if let Err(why) = done {
+            viper::log!("not now: {why}");
+        }
+    }
+
+    fn remember(&self, g: &Game<'_>, model: Model, items: Option<Vec<Item>>, w: &Wardrobe, previous: &[Item]) {
         let store = g.store();
         let key = format!("{LOOK}{:016X}", model.hash());
         let mut s = self.0.borrow_mut();
+        let before = s.looks.iter().find(|l| l.0 == model).map_or_else(|| previous.to_vec(), |l| l.1.clone());
         s.looks.retain(|l| l.0 != model);
         match items {
             Some(items) => {
+                recall(&mut s.recent, &before, &items, |h| w.is_listed(h));
+                let list: Vec<String> = s.recent.iter().map(|h| format!("{h:08X}")).collect();
+                let _ = store.set(RECENT, list.join(","));
                 let _ = store.set(&key, write_look(&items));
                 s.looks.push((model, items));
                 // The player's own change is not the game taking something off.
@@ -551,6 +766,8 @@ pub struct Trial(&'static str);
 pub const SMOOTH_CAMERA: Trial = Trial("trying.smooth_camera");
 /// Several pieces of one kind, which the game by itself doesn't have on.
 pub const LAYERS: Trial = Trial("trying.layers");
+/// The shape of the body.
+pub const BODY: Trial = Trial("trying.body");
 /// After this long the part has shown that it works.
 const TRIAL_MS: u64 = 5_000;
 
@@ -645,6 +862,25 @@ mod tests {
     }
 
     #[test]
+    fn what_goes_missing_later_gets_all_the_tries_again() {
+        let mut w = Watch::new(0);
+        let tries: Vec<u64> = (0..60).map(|i| i * EVERY_MS).filter(|t| w.step(*t, WRONG, Keep::AfterLoading) == Step::Dress).collect();
+        assert_eq!(tries, [2_500, 5_500, 11_500], "the breaks get longer");
+        assert!(w.done && w.tries == TRIES);
+        // The last try worked after all.
+        assert_eq!(run(&mut w, 40_000, CALM_MS, Keep::AfterLoading, |_| NOBODY), []);
+        for round in 1..10 {
+            // The game drops one of two chains now and then: `Keeper::tick` wakes the watch up.
+            assert!(w.tries < TRIES, "round {round}");
+            w.done = false;
+            let from = 200_000 * round;
+            assert_eq!(w.step(from, WRONG, Keep::AfterLoading), Step::Dress);
+            assert_eq!(run(&mut w, from + 500, SAFE_MS + CALM_MS, Keep::AfterLoading, |_| NOBODY), []);
+            assert!(w.done && w.tries == 0);
+        }
+    }
+
+    #[test]
     fn the_kept_character_comes_back_first() {
         let who = Model::from_hash(5);
         let lost = Seen { missing: Some(who), right: Some(false) };
@@ -687,10 +923,37 @@ mod tests {
     }
 
     #[test]
+    fn lost_hair_comes_back_with_longer_and_longer_breaks() {
+        let mut l = Lost::default();
+        let times: Vec<u64> = (0..1_000).map(|i| i * EVERY_MS).filter(|t| l.step(*t, true)).collect();
+        assert_eq!(times, [2_000, 8_000, 20_000, 44_000, 92_000, 188_000]);
+        // Once it has stayed for a while, it can get lost again.
+        let from = 600_000;
+        assert!((0..=CALM_MS / EVERY_MS).all(|i| !l.step(from + i * EVERY_MS, false)));
+        assert!(!l.step(from + CALM_MS + 500, true));
+        assert!(l.step(from + CALM_MS + 500 + GONE_MS, true));
+    }
+
+    #[test]
     fn a_new_npc_keeps_the_first_clothes() {
         let bare = Seen { missing: None, right: None };
         let mut w = Watch::new(0);
         assert_eq!(run(&mut w, 0, 4_500, Keep::AfterLoading, |_| bare), []);
         assert_eq!(w.step(5_000, bare, Keep::AfterLoading), Step::Adopt);
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::*;
+
+    #[test]
+    fn a_piece_taken_off_stays_listed_and_the_newest_comes_first() {
+        let item = |hash| Item { hash, variant: 1 };
+        let (mut recent, listed) = (Vec::new(), |h| h != 7);
+        recall(&mut recent, &[], &[item(1), item(7)], listed);
+        recall(&mut recent, &[item(1)], &[item(1), item(2), item(crate::wardrobe::JASON_BRIEFS)], listed);
+        recall(&mut recent, &[item(1), item(2)], &[], listed);
+        assert_eq!(recent, [2, 1]);
     }
 }

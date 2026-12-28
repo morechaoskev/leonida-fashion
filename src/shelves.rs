@@ -147,6 +147,9 @@ pub enum Slot {
     Hairdo,
     /// Something there can be several of: necklaces, rings, tattoos.
     Many,
+    /// A tattoo over a whole half of the body, and one over all of it. Two would lie on top of each other.
+    Ink,
+    AllInk,
     /// One of each kind: one watch, one lipstick.
     One,
 }

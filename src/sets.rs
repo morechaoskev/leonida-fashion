@@ -12,7 +12,7 @@
 //! The set loading is from KucaMeow's Appearance Menu (GPL-3.0-or-later,
 //! https://github.com/viper-mods/mod-appearance-menu).
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -296,6 +296,17 @@ pub fn sets_of(model: Model) -> Vec<u32> {
     catalog::set_list(f(model.hash()))
 }
 
+/// For tests: the list [`sets_of`] is from, as it is.
+#[cfg(feature = "watch")]
+pub fn raw_sets_of(model: Model) -> Vec<[u32; 8]> {
+    if !catalog::code_is(LIST_OF.0, &LIST_OF.1) {
+        return Vec::new();
+    }
+    // SAFETY: as above.
+    let f: extern "C" fn(u64) -> usize = unsafe { core::mem::transmute(game_addr(LIST_OF.0)) };
+    catalog::raw_set_list(f(model.hash()))
+}
+
 /// Dresses a character in a loaded set of their model.
 pub fn dress(who: ScriptHandle, s: Source) -> bool {
     let Some((_, key)) = key_for(s.model, s.set).filter(|_| supported()) else { return false };
@@ -350,11 +361,32 @@ impl Index {
         };
         self.wearers = self.sources.iter().map(who).collect();
     }
+
+    /// Adds the pieces of another list that aren't in this one.
+    fn add(&mut self, more: Index) {
+        let at: BTreeMap<(u64, u32), u16> = self.sources.iter().enumerate().map(|(i, s)| ((s.model.hash(), s.set), i as u16)).collect();
+        let mut place = Vec::new();
+        for s in more.sources {
+            place.push(at.get(&(s.model.hash(), s.set)).copied().unwrap_or(self.sources.len() as u16));
+            if usize::from(place[place.len() - 1]) == self.sources.len() {
+                self.sources.push(s);
+            }
+        }
+        let known: BTreeSet<u32> = self.pieces.iter().map(|p| p.1.hash).collect();
+        self.pieces.extend(more.pieces.into_iter().filter(|p| !known.contains(&p.1.hash)).map(|(s, p)| (place[usize::from(s)], p)));
+    }
 }
 
-/// Reads the index. `None` if its data is cut short.
+/// What VIper's list doesn't have, laid out the same way; `tools/make_more.py` writes it.
+const MORE: &[u8] = include_bytes!("more.bin");
+
+/// Reads VIper's index and what it doesn't have. `None` if its data is cut short.
 pub fn index() -> Option<Index> {
-    parse(viper_npc_index::NPC_CACHE)
+    let mut all = parse(viper_npc_index::NPC_CACHE)?;
+    if let Some(more) = parse(MORE) {
+        all.add(more);
+    }
+    Some(all)
 }
 
 /// Little-endian numbers, one after another.
@@ -410,8 +442,6 @@ fn parse(data: &[u8]) -> Option<Index> {
 
 #[cfg(test)]
 mod tests {
-    use alloc::collections::BTreeSet;
-
     use super::*;
 
     /// A game and the desk in front of it.

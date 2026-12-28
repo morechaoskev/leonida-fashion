@@ -1,4 +1,4 @@
-//! Wardrobe Fashion: every clothing item, hairstyle, tattoo, piece of jewelry and hat in the game,
+//! Leonida Fashion: every clothing item, hairstyle, tattoo, piece of jewelry and hat in the game,
 //! sorted into categories in a menu of its own, tried on while you scroll. **F3** opens it.
 //!
 //! The hashes come from the game's own clothing list ([`catalog`]) and from VIper's index of the
@@ -13,10 +13,12 @@
 
 extern crate alloc;
 
+mod body;
 mod bones;
 mod brands;
 mod camera;
 mod catalog;
+mod cuts;
 mod designs;
 mod dress;
 mod dump;
@@ -26,6 +28,7 @@ mod icons;
 mod inputs;
 mod keeper;
 mod kinds;
+mod known;
 #[cfg(feature = "watch")]
 mod lab;
 mod layers;
@@ -34,6 +37,8 @@ mod models;
 mod names;
 mod notice;
 mod npcs;
+mod owners;
+mod tattoos;
 mod pages;
 mod palettes;
 mod panel;
@@ -48,6 +53,8 @@ mod shelves;
 mod smooth;
 #[cfg(feature = "watch")]
 mod snapshot;
+#[cfg(feature = "watch")]
+mod survey;
 #[cfg(all(feature = "asi", not(test)))]
 mod standalone;
 mod views;
@@ -62,6 +69,7 @@ use core::cell::{Cell, RefCell, RefMut};
 use viper::items::Item;
 use viper::{Button, Flow, Game, GameEvent, Key, Mod};
 
+use body::Body;
 use camera::Studio;
 use dress::{Answer, Dresser};
 use keeper::Keeper;
@@ -105,7 +113,8 @@ pub static STANDALONE_VERSION: u32 = VERSION;
 /// The `.asi` build: this mod in one file that runs without VIper.
 #[cfg(all(feature = "asi", not(test)))]
 const STANDALONE: standalone::Standalone = standalone::Standalone {
-    name: "WardrobeFashion",
+    name: "LeonidaFashion",
+    was: Some("WardrobeFashion"),
     package: env!("CARGO_PKG_NAME"),
     dll: "viper_wardrobe_fashion.dll",
     version: VERSION,
@@ -200,6 +209,7 @@ struct Shared {
     dresser: Dresser,
     people: People,
     keeper: Keeper,
+    body: Body,
     settings: Cell<Settings>,
     /// The player edited the settings outside the menu.
     stale: Cell<bool>,
@@ -272,6 +282,7 @@ impl App {
         g.every(1, move |g| {
             sets::tick();
             me.0.pace.tick(g.now_ms());
+            me.0.body.tick(g);
             Ok(Flow::Continue)
         });
         #[cfg(feature = "watch")]
@@ -280,6 +291,7 @@ impl App {
             lab::start(g, self);
         }
         self.0.keeper.start(g, &settings);
+        self.0.body.start(g);
         self.panel().load(g);
         let me = self.clone();
         g.every(keeper::EVERY_MS, move |g| {
@@ -314,7 +326,7 @@ impl App {
             if !g.mod_files(dump::FOLDER)?.iter().any(|f| f.name == dump::LAST) {
                 me.save_files(g, false);
             }
-            let ready = format!("Wardrobe Fashion is ready. Press {key} to open it.");
+            let ready = format!("Leonida Fashion is ready. Press {key} to open it.");
             #[cfg(feature = "watch")]
             let ready = lab::ready(ready);
             g.notify(&ready)?;
@@ -346,6 +358,10 @@ impl App {
 
     pub fn keeper(&self) -> Keeper {
         self.0.keeper.clone()
+    }
+
+    pub fn body(&self) -> Body {
+        self.0.body.clone()
     }
 
     pub fn panel(&self) -> RefMut<'_, Panel> {

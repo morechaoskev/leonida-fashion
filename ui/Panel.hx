@@ -6,91 +6,70 @@ import flash.text.TextFormatAlign;
 import Art;
 import Rows;
 
-/** The name of the mod: chrome, and a signature across its end. */
+/** The name of the mod: glass letters, drawn from their outlines so that nothing gets cut off. */
 class Title extends Sprite {
-	static inline var SIZE = 34.0;
-	static inline var SIGN = 43.0;
-	/** Sky, horizon, ground, as in all chrome. */
-	static var CHROME:Array<UInt> = [0xFFFFFF, 0xD5E4FF, 0x8E9CCC, 0x3E4374, 0xA89BE8, 0xFFC9EF, 0xFFFFFF];
-	static var STOPS = [0, 62, 122, 134, 170, 214, 255];
-	static var FULL = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
-	/** Where the stars are, and how large. */
-	static var STARS = [[8.0, 12.0, 12.0], [262.0, 10.0, 15.0], [372.0, 20.0, 10.0], [150.0, 50.0, 8.0]];
-
-	var stars:Array<Shape> = [];
-	var tick = 0;
-
 	public function new() {
 		super();
+		var art = new Shape();
+		addChild(art);
+		var g = art.graphics;
+		write(g, Logo.PLAIN, [0xFFFFFF, 0xFFE3F4, 0xD9F3FF]);
+		write(g, Logo.SCRIPT, [0xFF4FB8, 0xC77DFF, 0x3FD0FF]);
 		var s = new Shape();
 		addChild(s);
-		chrome(s.graphics);
-		signature(s.graphics);
-		globe(s.graphics, 562, 32);
-		for (at in STARS) star(at);
+		Paint.lens(s.graphics, RowView.W - 46, 11, 46, 30, 15);
+		var key = Txt.strong(this, 13, TextFormatAlign.CENTER);
+		Txt.put(key, RowView.W - 46, 16, 46, "F3", Paint.TEXT);
 	}
 
-	static function chrome(g:Graphics) {
-		for (d in [[0.0, 3.0], [-1.6, 0.0], [1.6, 0.0], [0.0, -1.6], [0.0, 1.6]]) Art.word(g, false, d[0], 5 + d[1], SIZE, edge);
-		Art.word(g, false, 0, 5, SIZE, metal);
+	/** One word: its shadow, its colors, then the light on the upper half of the letters. */
+	static function write(g:Graphics, word:Array<Array<Array<Float>>>, colors:Array<UInt>) {
+		var left = 9999.0, right = 0.0, top = 9999.0, low = 0.0;
+		for (letter in word) for (c in letter) {
+			var i = 0;
+			while (i < c.length) {
+				left = Math.min(left, c[i]);
+				right = Math.max(right, c[i]);
+				top = Math.min(top, c[i + 1]);
+				low = Math.max(low, c[i + 1]);
+				i += 2;
+			}
+		}
+		for (letter in word) {
+			g.beginFill(0x12041F, 0.55);
+			trace_(g, letter, 1.5, 2.5);
+		}
+		for (letter in word) {
+			Paint.pour(g, left, top, right - left, low - top, colors, [1, 1, 1], [0, 128, 255], false);
+			trace_(g, letter, 0, 0);
+		}
+		for (letter in word) {
+			Paint.pour(g, left, top, right - left, low - top, [0xFFFFFF, 0xFFFFFF, 0xFFFFFF], [0.75, 0.25, 0], [0, 105, 150], true);
+			trace_(g, letter, 0, 0);
+		}
 	}
 
-	static function edge(g:Graphics) {
-		g.beginFill(0x2A1A5E, 0.9);
+	static function trace_(g:Graphics, letter:Array<Array<Float>>, dx:Float, dy:Float) {
+		for (c in letter) {
+			g.moveTo(c[0] + dx, c[1] + dy);
+			var i = 2;
+			while (i < c.length) {
+				g.lineTo(c[i] + dx, c[i + 1] + dy);
+				i += 2;
+			}
+			g.lineTo(c[0] + dx, c[1] + dy);
+		}
+		g.endFill();
 	}
 
-	static function metal(g:Graphics) {
-		// From the top of the letters to the line they stand on.
-		Paint.pour(g, 0, 5 + SIZE * 0.28, 100, SIZE * 0.72, CHROME, FULL, STOPS, true);
-	}
-
-	static function signature(g:Graphics) {
-		for (d in [[-2.2, 0.0], [2.2, 0.0], [0.0, -2.2], [0.0, 2.2]]) Art.word(g, true, 243 + d[0], 10 + d[1], SIGN, glow);
-		Art.word(g, true, 244.5, 12, SIGN, shade);
-		Art.word(g, true, 243, 10, SIGN, ink);
-	}
-
-	static function glow(g:Graphics) {
-		g.beginFill(0xFF3EA5, 0.22);
-	}
-
-	static function shade(g:Graphics) {
-		g.beginFill(0x4A0B3A, 0.85);
-	}
-
-	static function ink(g:Graphics) {
-		g.beginFill(0xFF6FBD, 1);
-	}
-
-	static function globe(g:Graphics, x:Float, y:Float) {
-		for (a in [23.0, 15.0, 6.0]) Paint.orbit(g, x, y, a, 23, 1.3, 0xC9B8FF, 0.65);
-		Paint.box(g, x - 23, y - 0.6, 46, 1.2, 0.5, 0xC9B8FF, 0.65);
-		Paint.box(g, x - 19.5, y - 12, 39, 1.2, 0.5, 0xC9B8FF, 0.5);
-		Paint.box(g, x - 19.5, y + 11, 39, 1.2, 0.5, 0xC9B8FF, 0.5);
-		Paint.orbit(g, x, y, 34, 8, 1.5, 0xFF8FD0, 0.9);
-	}
-
-	function star(at:Array<Float>) {
-		var s = new Shape();
-		s.x = at[0];
-		s.y = at[1];
-		s.alpha = 0;
-		addChild(s);
-		Paint.star(s.graphics, at[2], 0xFFFFFF, 1);
-		stars.push(s);
-	}
-
-	public function step() {
-		tick = (tick + 1) % 240;
-		for (i in 0...stars.length) stars[i].alpha = Paint.twinkle(((tick + i * 60) % 240) / 240);
-	}
+	public function step() {}
 }
 
 /** The line of tabs. */
 class Tabs extends Sprite {
-	static var NAMES = ["WARDROBE", "BRANDS", "CHARACTERS", "SKIN & BODY", "SETTINGS"];
+	static var NAMES = ["Wardrobe", "Brands", "Characters", "Skin & Body", "Settings"];
 	static var ICONS = ["hanger", "label", "person", "biceps", "gear"];
-	static var DIM = [0xCFC8EA, 0xB9B1DA, 0x9790BC, 0x615988, 0x3A3260, -1];
+	static var DIM = [0xD8D8E0, 0xC2C2CE, 0x9C9CAA, 0x666674, 0x3C3C48, -1];
 	static inline var STEP = 118.4;
 	static inline var H = 62.0;
 
@@ -105,8 +84,8 @@ class Tabs extends Sprite {
 		super();
 		var tray = new Shape();
 		addChild(tray);
-		Paint.box(tray.graphics, 0, 0, RowView.W, H, 19, 0x05030D, 0.35);
-		Paint.edge(tray.graphics, 0, 0, RowView.W, H, 19, 1.2, 0xFFFFFF, 0.10);
+		Paint.box(tray.graphics, 0, 0, RowView.W, H, H / 2, 0x000000, 0.34);
+		Paint.edge(tray.graphics, 0, 0, RowView.W, H, H / 2, 1, 0xFFFFFF, 0.08);
 		bar = new Shape();
 		addChild(bar);
 		gel(bar.graphics);
@@ -115,19 +94,15 @@ class Tabs extends Sprite {
 
 	static function gel(g:Graphics) {
 		var w = STEP - 6, h = H - 6;
-		Paint.box(g, 1, 2, w + 4, h + 5, 18, 0xF0468C, 0.28);
-		Paint.pour(g, 3, 3, w, h, [0xFF7CC4, 0xF0468C, 0x9A5CF4, 0x8B7CFF], [1, 1, 1, 1], [0, 90, 200, 255], false);
-		Paint.shape(g, 3, 3, w, h, 16);
-		Paint.blend(g, 6, 5, w - 6, h * 0.42, 11, 0xFFFFFF, 0.58, 0xFFFFFF, 0.10, true);
-		Paint.edge(g, 3, 3, w, h, 16, 1.3, 0xFFFFFF, 0.55);
+		Paint.lens(g, 3, 3, w, h, h / 2);
 	}
 
 	function tab(i:Int) {
 		dim.push(picture(i, DIM));
-		bright.push(picture(i, Paint.tones(0xB24BD0)));
+		bright.push(picture(i, Paint.tones(0x3FA9F5)));
 		bright[i].visible = false;
-		var t = Txt.caps(this, 11, TextFormatAlign.CENTER);
-		Txt.put(t, i * STEP - 6, 34.5, STEP + 12, NAMES[i], 0x9D95BF);
+		var t = Txt.strong(this, 12, TextFormatAlign.CENTER);
+		Txt.put(t, i * STEP - 6, 36, STEP + 12, NAMES[i], Paint.MUTED);
 		names.push(t);
 	}
 
@@ -146,7 +121,7 @@ class Tabs extends Sprite {
 		if (tab == now) return;
 		now = tab;
 		for (i in 0...names.length) {
-			names[i].textColor = i == tab ? 0xFFFFFF : 0x9D95BF;
+			names[i].textColor = i == tab ? Paint.TEXT : Paint.MUTED;
 			bright[i].visible = i == tab;
 			dim[i].visible = i != tab;
 		}
@@ -201,9 +176,8 @@ class Hints extends Sprite {
 		Txt.put(keys[n], x, y + 4.5, 160, key, 0xFFFFFF);
 		var w = Math.max(28, keys[n].textWidth + 20), g = caps.graphics;
 		keys[n].width = w;
-		Paint.box(g, x, y + 2, w, 27, 9, 0x05030D, 0.5);
-		Paint.blend(g, x, y, w, 27, 9, 0x6F62A8, 0.95, 0x3A3167, 0.95, true);
-		Paint.blend(g, x + 2, y + 1.5, w - 4, 11, 5, 0xFFFFFF, 0.28, 0xFFFFFF, 0.05, true);
+		Paint.box(g, x, y, w, 28, 14, 0xFFFFFF, 0.11);
+		Paint.edge(g, x, y, w, 28, 14, 1, 0xFFFFFF, 0.18);
 		Txt.put(words[n], x + w + 8, y + 4, 240, word, Paint.MUTED);
 		return x + w + 8 + words[n].textWidth + 20;
 	}
@@ -288,7 +262,7 @@ class Head extends Sprite {
 		var g = field.graphics;
 		g.clear();
 		if (!has) return;
-		Paint.box(g, 0, SEARCH, RowView.W, 42, 21, 0x05030D, 0.40);
+		Paint.box(g, 0, SEARCH, RowView.W, 42, 21, 0x000000, 0.36);
 		if (typing) Paint.holoEdge(g, 0, SEARCH, RowView.W, 42, 21, 2, 1) else Paint.edge(g, 0, SEARCH, RowView.W, 42, 21, 1.2, 0xFFFFFF, 0.13);
 	}
 
@@ -327,8 +301,8 @@ class Panel extends Sprite {
 		y = Y;
 		var s = new Shape();
 		addChild(s);
-		Paint.glass(s.graphics, 0, 0, W, H, 30);
-		Paint.blend(s.graphics, IN, 899, RowView.W, 1.5, 0.7, Paint.PINK, 0.55, Paint.VIOLET, 0.55, false);
+		Paint.glass(s.graphics, 0, 0, W, H, 40);
+		Paint.blend(s.graphics, IN, 899, RowView.W, 1.5, 0.7, 0xFFFFFF, 0.10, 0xFFFFFF, 0.10, false);
 		title = add(new Title(), IN - 2, 14);
 		tabs = add(new Tabs(), IN, 74);
 		top = add(new Head(), IN, 152);

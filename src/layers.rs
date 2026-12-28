@@ -95,6 +95,9 @@ impl Slot {
         use Slot::*;
         match (self, mode) {
             (Hairdo, _) => return worn == Hairdo || same_kind,
+            // Whatever the mode: only one tattoo for the whole body at a time, or for a half of it.
+            (AllInk, _) => return matches!(worn, Ink | AllInk),
+            (Ink, _) => return same_kind || worn == AllInk,
             (_, Mode::One) => return same_kind || self.spot().takes_off(worn.spot()),
             (Many, _) => return false,
             (_, Mode::Stack) => return false,
@@ -145,7 +148,7 @@ impl Slot {
             Eyes => Spot::Eyes,
             Mask => Spot::Mask,
             Hands => Spot::Hands,
-            Hairdo | Many | One => Spot::Kind,
+            Hairdo | Many | Ink | AllInk | One => Spot::Kind,
         }
     }
 }
@@ -248,6 +251,12 @@ mod tests {
             assert!(!Many.takes_off(Many, true, mode));
         }
         assert!(Many.takes_off(Many, true, Mode::One) && !Many.takes_off(Many, false, Mode::One));
+        // Of tattoos for the whole body only one stays on, whatever the mode. The small ones go with it.
+        for mode in Mode::ALL {
+            assert!(Ink.takes_off(Ink, true, mode) && !Ink.takes_off(Ink, false, mode));
+            assert!(AllInk.takes_off(Ink, false, mode) && Ink.takes_off(AllInk, false, mode));
+            assert!(!Ink.takes_off(Many, false, mode) && !Many.takes_off(Ink, false, mode) && !Many.takes_off(AllInk, false, mode));
+        }
         assert!(!Hoodie.takes_off(Hoodie, true, Mode::Stack) && !Feet.takes_off(Feet, true, Mode::Stack));
     }
 

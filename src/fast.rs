@@ -124,8 +124,7 @@ pub fn seen(ped: &Ped<'_>) -> (Vec<u32>, Vec<u32>) {
     lists
 }
 
-/// For tests: every piece a ped has on with its style, if that can be told.
-#[cfg(feature = "watch")]
+/// Every piece a ped has on with its style, if that can be told.
 pub fn styles_on(ped: &Ped<'_>) -> Vec<(u32, u32)> {
     look(ped).unwrap_or_default().into_iter().filter_map(|(hash, style)| Some((hash, style?))).collect()
 }

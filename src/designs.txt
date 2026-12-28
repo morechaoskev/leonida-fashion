@@ -1,7 +1,7 @@
 # The pages of the wardrobe and the designs on them. Written by tools/make_designs.py.
 #
 # @place|page|the game's words for it
-# body (m, w or a) and the number of the brand (see brands.rs)|design|hash, letter of the color (see TINTS there) and color|...
+# body (m, w or a; a capital letter if others of its shape are something else) and the number of the brand (see brands.rs)|design|hash, letter of the color (see TINTS there) and color|...
 #
 # The names, colors and bodies are from the catalog of Kerosene, https://github.com/ACDevkit/Kerosene:
 #
@@ -417,6 +417,7 @@ m21|Orson Keele Polo Shirt|FBC65500bFaded Navy & Gray
 m|Rib Knit Polo Shirt|02C11CE8kBlack|F7D38711kBlack #2|65DFE328kBlack & Gold Geo Collar|124BBC01rBurgundy|0CF83156bCornflower Blue|F5ED0224bDark Blue|A1CAD9E1eForest Green|B3187C7CbPale Blue|9F2B55C2wWhite|5B76CE56wWhite & Gold Geo Collar
 @T-shirts|Long sleeve|raglan
 m7|Adorn Long Sleeve Top|CE737F21kBlack
+M7|Adorn Los Santos Long Sleeve Top|6550EB07wWhite & Black
 m9|Bigness Long Sleeve Top|DC079929bNavy Gothic Script|975B8FD2rRed Gothic Script
 m69|Camnut Long Sleeve Top|3E985E4DgWarm Gray
 m0|Eris Elite Half Zip Top|18811742kBlack Space Dye Melange
@@ -472,6 +473,7 @@ w62|Tatiana Suarez Crop Top|21476931nSandstone
 w90|Vice City Leonida Crop Top|DD6D4EF2kBlack|8B9E2B51wWhite
 w|Worn Cinched Crop Top|CA16C860kBlack|CCE4D608nChocolate Ditsy Print|E6BB01A8oGinger|78E025F4gLight Gray Heather Melange|938CDB4DwWhite & Black Striped|A5C67FC0wWhite & Red Striped
 @T-shirts|V-neck|V-neck
+M7|Adorn 1979 V-Neck T-Shirt|4BAAE1ADkBlack & White
 @T-shirts|Scoop neck|scoop
 @T-shirts|Sports|sports
 @T-shirts|Casual|casual
@@ -842,6 +844,7 @@ w58|Void Frayed Jacket|C52F1A50kDark Faded Black
 m|Wide Collar Trucker Jacket|ED802095nDark Sand Wash|21F60984gFaded Gray|33B8AD09gLight Gray|8F35E402nLight Sand Wash|7D7C408FnMedium Sand Wash
 @Jackets|Leather & biker|biker;racer;leather
 w|Andy's Biker Jacket|315C9C28kBlack Distressed Leather
+m9|Bigness Skeleton Racer Jacket|DDD0A6F5wCream|4C919E47wWhite, Light Gray & Black
 w|Classic Biker Jacket|8F23675EkBlack|9C3F71ECkBlack Distressed Leather|0263CEF9nBrown Distressed Leather
 w|Cloax Racer Jacket|A20A9626rRed & White
 w|Cropped Racer Jacket|D4A9FB64kBlack, White & Yellow
@@ -1334,6 +1337,7 @@ m0|Eris Rook 1 High Elite|00A7773DkBlack
 w0|Eris Rook 1 High Elite|6029DFEDkBlack
 m0|Eris Rook 1 High Origins|7EDAF3A2wWhite
 w0|Eris Rook 1 High Origins|6DEB7B70wWhite
+m0|Eris Rook 5 High|77F69329-|7FEDDD94nBeige & Brown|92A55D15nBeige & Brown 2|D49FEA63nBeige & Tan|AF2C9690kBlack|E4144165kBlack 2|01C8EA3CkBlack & Charcoal|7731E8B7kBlack & Rust|1D3AAAB0nBrown|924F1DECnBrown 2|A5AF0591gGray & Charcoal|B152DBF3gGrey|6DF4A9BDgLight Gray & White|931F78C9bNavy|F5DDE4F8eOlive|F7F13C64eSage & Dark Sage|AA5CADBCnTan & Brown|05208211wWhite|1446205CwWhite 2|268DC4EBwWhite 3|4C4E0684wWhite 4|4F34DC7DwWhite 5|9EF317D8wWhite 6|9FE1B911wWhite 7|E2743E25wWhite 8
 w0|Eris Rook 5 High|6976BD84nBeige & Brown|E7723979kBlack & Gray|854E5478kBlack & White|6AFE2BFFoOrange & White|6732B7ECpPastel Pink, Black & Orange|D4E933B9uPurple & White|52B9900AwWhite & Lilac|2C18C2C9wWhite & Purple|104F0B36wWhite & Red|428CEFB1wWhite & Yellow|204BAB2FwWhite, Black & Icy Blue|ACAB43ECwWhite, Light Teal & Orange|850E74B3wWhite, Orange & Blue
 m0|Eris x Lobsta High Tops|C46081C8wWhite
 w0|Eris x Lobsta High Tops|820C0C66wWhite
@@ -1348,8 +1352,10 @@ m15|Sessanta Nove High Tops|B6DBB704gGray Patterned
 w15|Sessanta Nove High Tops|2D51DA3BgGray Patterned|2CCAD805nLeopard Print|439106B9wWhite Mono
 m28|Slab Cushioned High Tops|ACE9CE5DkBlack & Pink Flaming Skulls
 m|The Chamber High Tops|BAA06FDCkBlack
+m|Three-Strap Velcro High Tops|1CE01697-|25FD1F01-|3FB27E20-
 m|Tiger Graphic High Tops|85C7B798bDark Blue & Orange
 w|Tiger Graphic High Tops|8958111EbDark Blue & Orange
+m|Velcro Strap High Tops|C97AFF86-|EB1B5FB1-|EC493F0A-|7EF4B1CAkBlack|B56BC219kBlack 2|CC3EA164kBlack 3|6C0FD722bBlue|F93DCBB2bBlue 2|6E8E0769nBrown|97732CB3nBrown 2|1D96E62CgGray|2C14E54FgGray 2|6D76F8DDgGray 3|91099A11gGray 4|33A10D80nKhaki|C01AF33AnKhaki 2|47829751bNavy|CF83BF50bNavy 2|41F88752eOlive|8032B8E2eOlive 2|AA7AD246rRed|C785CA7FrRed 2|0FA67FA5nTan, Beige & White|74839069wWhite|89AA0962wWhite 2|A7601CE3wWhite 3|D621BB96wWhite 4|E735C252wWhite 5
 w91|Vice City Narcos High Tops|D17E3A94wWhite, Cyan & Orange
 m|Weathered Canvas High Tops|5F02AF5BkBlack & White|C0883152nBrown & White|FD416BDAwWhite
 m0|Weathered Eris Rook 1 High|AD12EC69kBlack & Gray|9B3F48C2kBlack, White & Red|389A6BD2bBlue, Red & Yellow|1AD93050uEggplant, Yellow & Pink|713CDD16eEmerald Green|DB1930CDdGold Stars & Stripes|7F7F799BwOff-White, Beige & Red|316FDD79wWhite & Orange|A8E2CC61yYellow & Black
@@ -1378,11 +1384,13 @@ m|Retro Baseball Low Tops|6F5045B8kDirty Faded Black|7DD7E2C7wDirty White & Red|
 m|Retro Canvas Low Tops|A3EF04E0kDistressed Black & White|304A5503gStained Gray, White & Red|229C39A7wStained White & Black|0ED51219ySun Bleached Black & White
 m6|Santo Capra Low Tops|4D2DA000kBlack & White
 w|Scuffed Canvas Low Tops|09ADD532gDark Gray & White|17EC71AFgGray & White
+m|Two-Strap Velcro Sneakers|64503152-|F808CA61-|1CB6ABD6kBlack|5AD148F9kBlack 2|EC814ECDkBlack 3|07138DD6bBlue|00F654FFbBlue-grey & Light Blue|031AFC92nBrown|5A6E6AEAnBrown 2|9F257378nBrown 3|23945B91rBurgundy|2EFA47C6gGray|45FAEEDBgGray 2|4A6B0774gGray 3|AFFC92D7gGray 4|08699F0CnKhaki|5C5F1900nKhaki 2|C44873A8bNavy|E0F63F47bNavy 2|3258D74BeOlive|7DB935B7wWhite|82C86F01wWhite 2
 w|Used Low Tops|42D87738gGray & Blue|1A4C2978gGray & White|67FEC4DCgLight Gray & White
 m|Vintage Canvas Low Tops|32BADBC0kBlack & White|3CE7F01AgGray & Red|278F4465ySun Bleached Cream & Red
 m0|Weathered Eris Rise Low|B656FEEEkBlack, Gray & Seafoam Print|6D2B6C98kBlack, Off-White & Red|92BA37B5nBrown, Cinnamon & Yellow|06679F2EkFaded Black & Gray|1027B2AEyLight Yellow, Pink & Beige|8096936ErRed, White & Blue Metallic|A3E85A11nSandstone|E202D665wWhite & Dark Blue|AE50D8F5wWhite & Pink-Blue Geometric|34957B89wWhite, Black & Cherry Red
 w0|Weathered Eris Rise Low|D940A341kBlack, Pink & Yellow|7BE4E873kBlack, Red & Yellow|807171A0gCool Gray, Light Blue & Teal|CF958FEBwCracked Ivory, Brown & Blue|58D69CA3-Eclectic Rainbow Patterned|75AF5C1CgGray & Red|870F7914rRed-Green Stripes & Marbled|641EB8FBwStarry Night Snow Leopard|BCF8EAAEgWarm Gray & White|8E268CF6wWhite & Pink-Blue Geometric
 @Shoes|Sneakers|sneakers
+m|Center Seam Sneakers|66C1C880-|7266CE5F-|0FAF5D98kBlack|31824065kBlack 2|1F3144D9kBlack & Brown|F0482D15kBlack & Brown 2|1E4D94B9kBlack & Gray|80294F81kBlack & Gray 2|311EA06CkBlack & Light Gray|2B141465bBlue|E478072AbBlue 2|1DC4B1BAbBlue & Gray|62851379bBlue & Gray 2|CE897705bBlue & Gray 3|E06731ACbBlue & Green|7C232FD0nBrown|52F5E747nBrown & White|E6FD386DnBrown & White 2|CA53A79DrGlossy Red|3E56F366gGray & White|8B790171gGray & White 2|EE78D6A2gGray & White 3|F6334849gGray & White 4|D60EEA58gGrey|B446413DnKhaki|9DB319D5nKhaki & Green|D8D84D35gLight Gray & Gray|D1EF014CbNavy|3956B0EAeOlive|4DC45AD6eOlive & Black|6CDB058BeOlive & Khaki|A7559349oOrange & Gray|8ECD3188rRed & Gray|A18B867DrRed & Gray 2|707DF153-Style|1DA1F981wWhite|105B62ADwWhite & Light Gray|876942A6wWhite & Light Gray 2
 w|Center Seam Sneakers|AB052162kBlack Mono|4A075F58kBlack Weave|8B3161ABgLight Gray Weave|2582964FnLight Tan Weave|C5D5C78CoPale Peach & Beige|F75B3A0DgSlate Gray Weave|53C872DAwWhite & Gray Sole Detail
 w|Classic Athletic Sneakers|641A2361wWhite & Navy Color Block
 m|Classic Running Sneakers|646D7833wWhite & Navy|00DCA71CwWhite & Red Color Block
@@ -1431,6 +1439,7 @@ w0|Eris Strife 360 Origins|78CA7E63wWhite
 m1|Heat Cushioned Runners|09050A5EnBeige Speckled & Black|FC380AACcBlack & Gray Digital Camo|DDBFCE94kBlack & Gray Metallic|7B446EDBkBlack Mono|D25736E7gGray Weave & Black|C50E1C55eRich Olive|1FCCD1D5nSandstone & Black|68B049BBwWhite & Black
 w1|Heat Cushioned Runners|4767F4CEnAlmond & White|8BCB7D90eFluoro Green & Black|1E32A260gGray & Lime Zebra Print|59B59965wIvory & Brown Snakeskin|3CA9DF52wWhite & Orange|108106FDwWhite, Black & Magenta
 w|Jute Tennis Shoes|68EE619AnLight Tan
+m|Light Cross Trainers|33434154-|08E97487kBlack|36B4D021kBlack 2|7C7F5CB9kBlack 3|A21AA6EBkBlack 4|220C26D0gGrey|2647AF4BgGrey 2|4D7AFDADgGrey 3|6FD3C25EgGrey 4|D6A69002gGrey 5|BE2ACDE8bNavy|1B53195EwWhite
 w|Light Cross Trainers|18F4A81FbBaby Blue & Cool Gray|FEE273F7kBlack|27B7C5A5gCloudy Gray|D3F21E17gGray & Black|D1ED18A9gGray & Lime|F07CD72CgGray & Orange|E25ABAE8gGray Mesh Reflective|F0A1D77AbIcy Blue & Rich Blue|FEC773C5sSilver & White|8BAD8D93gWarm Gray & White
 m79|Maleek Rivers Runners|63648C74nThe Cheetah Print
 w79|Maleek Rivers Runners|5AFD42C9nThe Cheetah Print

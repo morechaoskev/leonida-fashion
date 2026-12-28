@@ -39,7 +39,7 @@ class Card extends Sprite {
 		y = 1040 - H;
 		var s = new Shape();
 		addChild(s);
-		Paint.glass(s.graphics, 0, 0, W, H, 28);
+		Paint.glass(s.graphics, 0, 0, W, H, 36);
 		chip = new Shape();
 		addChild(chip);
 		tile = new Stamp();
@@ -167,8 +167,7 @@ class View extends Sprite {
 		y = 40;
 		var s = new Shape();
 		addChild(s);
-		Paint.glass(s.graphics, 0, 0, W, H, 26);
-		for (i in 0...4) corner(s.graphics, i % 2 == 0 ? 14 : W - 14, i < 2 ? 14 : H - 12, i % 2 == 0 ? 1 : -1, i < 2 ? 1 : -1);
+		Paint.glass(s.graphics, 0, 0, W, H, 32);
 		var tile = new Stamp();
 		tile.x = 26;
 		tile.y = 22;
@@ -182,17 +181,6 @@ class View extends Sprite {
 		addChild(lamp);
 		Paint.dot(lamp.graphics, W - 32, 40, 5, 0xFF4D6D);
 		visible = false;
-	}
-
-	static function corner(g:Graphics, x:Float, y:Float, right:Float, down:Float) {
-		g.beginFill(0xFFFFFF, 0.55);
-		g.moveTo(x, y);
-		g.lineTo(x + 16 * right, y);
-		g.lineTo(x + 16 * right, y + 2 * down);
-		g.lineTo(x + 2 * right, y + 2 * down);
-		g.lineTo(x + 2 * right, y + 16 * down);
-		g.lineTo(x, y + 16 * down);
-		g.endFill();
 	}
 
 	public function dock(right:Float) {

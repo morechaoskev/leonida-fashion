@@ -1,5 +1,38 @@
 # Changelog
 
+## v0.6.0
+
+- **A new name: Leonida Fashion.** The file is `LeonidaFashion.asi` now, and its folder
+  `%LOCALAPPDATA%\LeonidaFashion`. Your looks and settings come along at the first start. Delete the old
+  `WardrobeFashion.asi`.
+- **Hair, beards and chains stay on.** The game sometimes drops them, after a cutscene or when there is a lot
+  of traffic. The mod notices and puts them back. One piece that can't be loaded no longer keeps it from
+  looking after all the others, and **Keep what I wear now** no longer loses a chain.
+- **My outfits.** Save all you have on and put it on again with one press, as many outfits as you like.
+- **Recently worn.** What you had on last, the newest first, so that a piece you took off is easy to find.
+- **Body shape.** Sliders for weight and muscle, ready-made bodies, and sliders for each part of the body.
+  They are kept for each character.
+- **Tattoos by character.** 1,480 people of the game and their tattoos: put on all of one person's, or only
+  some. Somebody else's full set takes the place of the last one; single tattoos are added to it.
+- **Jason and Lucia share** jewelry, glasses, hats and bags. Only what lies on the body, and shoes, still go
+  by who it was made for.
+- **One store.** What only NPCs wear is no longer on pages of its own at the end. It is on the same pages as the
+  clothes Jason and Lucia can buy: all high tops are under High tops.
+- **Names for what was hard to find:** Eris Rook 5 High, the high tops with velcro straps, the Adorn shirts with
+  crosses and the Bigness skeleton jacket. 248 pieces without a name are on the page of their brand now, because
+  they have its logo on them, most of them by Eris. Many more have a logo that the mod can't read yet.
+- **More to wear:** 2,945 pieces the mod didn't know before, from hats, tops and sunglasses to hair, beards,
+  jewelry, makeup and tattoos.
+- **Names that say what it is.** Baggy, slim or high-waist jeans, hoop earrings, nose rings, police badges,
+  Crowex and Medici watches: the names of what NPCs wear now come from the game's own file names too. Jewelry
+  of story characters and celebrities has their name on it, like Kodak Black's chain, and typing a name finds
+  the rest of what they wear and their tattoos.
+- **A new look: smoked glass,** with thin bright edges and white icons. Small text is easier to read in bright
+  places.
+- **No more test pieces.** All-black jewelry that is only the mold of a real piece is gone, and so are the
+  loot bags the game never shows on anyone.
+- Underwear you put on comes off again when other clothes take its place.
+
 ## v0.5.1
 
 - **Jason and Lucia always keep underwear on.** Taking off a top or pants, or putting on a dress, no longer

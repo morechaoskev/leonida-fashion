@@ -5,6 +5,8 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use crate::cuts::WHOLE;
+
 /// The rank of a style in `words.rs`. Lower ones are colors, lengths, patterns and materials.
 pub const STYLE: u8 = 4;
 /// What the game says about a piece: the rank of a word, and the word.
@@ -39,9 +41,13 @@ const NOUNS: &[(&str, &[&str])] = &[
     ("beard", &["goatee", "stubble"]),
 ];
 
+/// Names that keep their capital letter in the middle of another.
+const PROPER: &[&str] = &["Cuban", "Dutch", "Chelsea", "Harrington", "Oxford", "Crowex", "Blanc", "Medici", "Novak", "Hawaiian", "Vice", "Leonida"];
+
 /// The style a piece is sorted under: the first one the game lists that says more than its kind.
 pub fn style(look: &[Word], one: &str) -> Option<&'static str> {
-    look.iter().find(|w| w.0 == STYLE && w.1 != one).map(|w| w.1)
+    // The game calls every backpack that isn't a tank a "sling", too.
+    look.iter().find(|w| w.0 == STYLE && w.1 != one && (w.1, one) != ("sling", "backpack")).map(|w| w.1)
 }
 
 /// The style's page in the menu, still without its capital letter.
@@ -54,6 +60,7 @@ pub fn style_page(style: &'static str, one: &str) -> &'static str {
         ("swim", "underwear") => "swim bottoms",
         ("swim", "shorts") => "swim shorts",
         ("tights", "base layer top") => "tight-fit",
+        ("tank", "backpack") => "scuba tanks",
         ("lob", _) => "lob (long bob)",
         _ => proper(style),
     }
@@ -71,6 +78,7 @@ fn styled(style: &'static str, one: &str) -> String {
         ("chinos", "shorts") => "chino shorts",
         ("tights", "base layer top") => "tight-fit base layer top",
         ("pixie", "hairstyle") => "pixie cut",
+        ("tank", "backpack") => "scuba tank",
         _ if NOUNS.iter().any(|n| n.0 == one && n.1.contains(&style)) => style,
         _ => "",
     };
@@ -119,11 +127,12 @@ fn one_from(page: &str, one: &str) -> Option<String> {
 
 /// The name of a piece without one of its own; many pieces can share it.
 pub fn name(look: &[Word], style: Option<&'static str>, one: &str) -> String {
-    name_on("", look, style, one)
+    name_on(("", ""), look, style, one, "")
 }
 
-/// The same for pieces of this page, which says it if the game has no word for their style.
-pub fn name_on(page: &str, look: &[Word], style: Option<&'static str>, one: &str) -> String {
+/// The same for pieces of this page, which says it if the game has no word for their style, and of
+/// this cut (see `cuts.rs`). They can also have a color in common.
+pub fn name_on((page, cut): (&str, &'static str), look: &[Word], style: Option<&'static str>, one: &str, color: &str) -> String {
     let (side, one) = match one.strip_prefix("left ") {
         Some(rest) => ("left ", rest),
         None => ("", one),
@@ -143,24 +152,58 @@ pub fn name_on(page: &str, look: &[Word], style: Option<&'static str>, one: &str
         words.remove(0);
     }
     let from_page = || one_from(page, one).filter(|_| !page.is_empty()).unwrap_or_else(|| one.to_string());
-    let mut what = style.map_or_else(from_page, |s| styled(s, one));
-    loop {
+    let mut what = match cut.strip_prefix(WHOLE) {
+        Some(whole) => whole.to_string(),
+        None => style.map_or_else(from_page, |s| styled(s, one)),
+    };
+    // What the game says itself isn't said twice.
+    let is_new = |w: &&str| !w.is_empty() && !says(&what, w);
+    let mut cuts: Vec<&str> = cut.split(' ').filter(|_| !cut.starts_with(WHOLE)).filter(is_new).collect();
+    words.retain(|w| !cuts.contains(&w.1));
+    let build = |cuts: &[&str], color: &str, words: &[Word], what: &str| {
         let mut out = side.to_string();
-        for (_, w) in &words {
-            out += w;
-            out.push(' ');
-        }
-        out += &what;
-        if out.chars().count() <= MAX {
-            return capital(&out);
-        }
-        // Too long: the material goes first, the color last.
-        match words.pop() {
-            Some(_) => {}
-            None if what != one => what = one.to_string(),
-            None => return capital(&out),
+        cuts.iter().chain([&color]).filter(|w| !w.is_empty()).for_each(|w| out += &format!("{w} "));
+        words.iter().for_each(|w| out += &format!("{} ", w.1));
+        out += &(if out.is_empty() { what.to_string() } else { small(what) });
+        Some(capital(&out)).filter(|name| name.chars().count() <= MAX)
+    };
+    // The color says more than the material does, if there isn't room for both.
+    let color = color.to_lowercase();
+    if !color.is_empty() && !color.split([' ', ',']).any(|c| says(&what, c)) {
+        let mut rest: Vec<Word> = words.iter().copied().filter(|w| (w.0 > 0 || w.1 == "dyed") && !says(&color, w.1)).collect();
+        loop {
+            if let Some(all) = build(&cuts, &color, &rest, &what) {
+                return all;
+            }
+            if rest.pop().is_none() {
+                break;
+            }
         }
     }
+    loop {
+        if let Some(all) = build(&cuts, "", &words, &what) {
+            return all;
+        }
+        // Too long: the material goes first, the cut last.
+        match words.pop() {
+            Some(_) => {}
+            None if cuts.pop().is_some() => {}
+            None if what != one => what = one.to_string(),
+            None => return capital(&format!("{side}{what}")),
+        }
+    }
+}
+
+/// A name in the middle of another: "jeans", but "Cuban shirt" and "V-neck".
+fn small(name: &str) -> String {
+    let first = name.split(' ').next().unwrap_or("");
+    let is_proper = first.chars().nth(1).is_none_or(|c| !c.is_lowercase()) || PROPER.contains(&first);
+    if is_proper { name.to_string() } else { name.chars().take(1).flat_map(char::to_lowercase).chain(name.chars().skip(1)).collect() }
+}
+
+/// Whether a name has the whole word.
+fn says(name: &str, word: &str) -> bool {
+    name.split([' ', ',']).any(|w| w.eq_ignore_ascii_case(word))
 }
 
 /// The name of a color without the number the game tells it by from others: "Black 2".
@@ -266,7 +309,27 @@ mod tests {
     fn a_style_that_only_repeats_the_kind_is_left_out() {
         assert_eq!(style(&[h("bra"), h("balcony")], "bra"), Some("balcony"));
         assert_eq!(name(&[h("goggles")], "goggles"), "Goggles");
+        assert_eq!(name(&[h("sling"), h("black")], "backpack"), "Black backpack");
+        assert_eq!(name(&[h("sling"), h("hiking")], "backpack"), "Hiking backpack");
         assert_eq!(name(&[h("bangle"), h("gold")], "left bracelet"), "Left gold bangle");
+    }
+
+    #[test]
+    fn the_cut_comes_before_the_color() {
+        let name = |page, cut, look: &[Word], one, color| name_on((page, cut), look, style(look, one), one, color);
+        assert_eq!(name("Jeans", "baggy high-waist", &[], "pants", ""), "Baggy high-waist jeans");
+        assert_eq!(name("", "slim", &[h("crew neck")], "T-shirt", "Black"), "Slim black crew neck T-shirt");
+        assert_eq!(name("Cuban shirts", "open", &[], "shirt", ""), "Open Cuban shirt");
+        assert_eq!(name("Jeans", "", &[], "pants", ""), "Jeans");
+        // Nothing is said twice.
+        assert_eq!(name("", "sleeveless", &[h("sleeveless")], "shirt", ""), "Sleeveless shirt");
+        assert_eq!(name("", "", &[h("leather"), h("biker")], "jacket", "Black Leather"), "Black leather biker jacket");
+        assert_eq!(name("", "", &[h("blue"), h("polo")], "T-shirt", "Teal"), "Teal polo T-shirt");
+        // The model of some has a name of its own.
+        assert_eq!(name("", "=Crowex watch", &[h("leather")], "watch", "Gold & White"), "Gold & white Crowex watch");
+        assert_eq!(name("", "=nose ring", &[], "piercing", ""), "Nose ring");
+        // A color that is too long for the row is left to the card.
+        assert_eq!(name("", "=nose ring", &[], "piercing", "Dark Brown, Black Leather & Silver"), "Nose ring");
     }
 
     #[test]
@@ -282,7 +345,7 @@ mod tests {
     fn small_helpers() {
         assert_eq!(count(7), "7");
         assert_eq!(count(1234567), "1,234,567");
-        assert_eq!(clip("Wardrobe Fashion", 16), "Wardrobe Fashion");
+        assert_eq!(clip("Leonida Fashion!", 16), "Leonida Fashion!");
         assert_eq!(clip("Forearm, left inner", 16), "Forearm, left i\u{2026}");
         assert_eq!(from_raw("OUTFIT_BEACH_01"), "Outfit beach 01");
     }
