@@ -30,7 +30,7 @@ impl Keep {
     pub const fn about(self) -> &'static str {
         match self {
             Keep::AfterLoading => {
-                "What you put on comes back after loading a save, dying or switching characters. The game's own wardrobe still works."
+                "What you put on comes back after loading, dying, a ride or a mission. The game's own wardrobe still works."
             }
             Keep::Always => "Like After loading, and also when the game changes your clothes while you play, like in a story mission.",
             Keep::Off => "Clothes last until the game loads your character again.",

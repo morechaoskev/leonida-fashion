@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.6.1
+
+- **Your clothes stay on in cars, on missions and at the wheel.** When the game takes your clothes off after a
+  ride, a mission or a cutscene, they go back on within a few seconds of standing still. Until now that only
+  worked if it took off a single piece. A hat, glasses, a mask or a haircut you get from the game in between
+  stays on, together with the rest. This works with **Keep my clothes** on **After loading**, the setting you
+  start with, so there is no need for **Always** any more.
+- **When the game says no, the mod tells you why.** While you carry a bag of loot the game can refuse new
+  clothes. The menu says so now, the page for the body shape too, and your kept clothes go on by themselves
+  once your hands are free. Nothing is given up after three tries any more.
+- **Underwear:** the settings say now that Jason and Lucia always keep some on, and where to choose it.
+- **Dressed when you get up.** What Jason or Lucia had on is back a few steps from the bed, or right there when you
+  open the menu. The game puts its own bed clothes on them in there, and until now they stayed on. While somebody is
+  in bed the mod waits.
+- **The camera finds the free side.** Next to a wall or behind a door it goes around the character to where there
+  is room, instead of showing you the wall.
+- **Cross Patch Jeans and Graffiti Patch Jeans:** the baggy jeans with black leather crosses all over them, in three
+  washes, and the ones with letters have a name now. Typing "cross patch" or "chrome hearts" finds them.
+- **"jordan" finds the Eris Rook 1 and 5.** Everyday words now also find what is only named after a design.
+- The three-strap high tops show right away: the color the game never draws is gone from the list.
+
 ## v0.6.0
 
 - **A new name: Leonida Fashion.** The file is `LeonidaFashion.asi` now, and its folder

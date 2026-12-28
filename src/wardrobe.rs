@@ -429,7 +429,7 @@ pub struct Wardrobe {
     pub pieces: Vec<Piece>,
     by_hash: BTreeMap<u32, u32>,
     /// The pages, from the categories down.
-    tree: Vec<Branch>,
+    pub tree: Vec<Branch>,
     pub outfits: Vec<Outfit>,
     pub sources: Vec<Source>,
     style_names: BTreeMap<u32, String>,
@@ -562,11 +562,13 @@ fn first_place(place: usize) -> usize {
 /// The bags and phone cases the game keeps for loot. It never draws any of them on somebody (tried with all
 /// twelve bags), so the menu leaves them out.
 const LOOT: &str = "Stash bags";
+/// Pieces of the game's list that it never draws on anybody: the third of the three-strap high tops (tried twice).
+const NEVER_DRAWN: [u32; 1] = [0x1CE01697];
 
 /// Where a piece goes: by its kind, or else by its design or its name.
 fn place_of(raw: &Raw, own: Option<Own>) -> Option<usize> {
     let by_kind = kinds::find(raw.kind).map(|k| k.1);
-    if by_kind.is_some_and(|k| PLACES[k].1 == LOOT) {
+    if by_kind.is_some_and(|k| PLACES[k].1 == LOOT) || NEVER_DRAWN.contains(&raw.hash) {
         return None;
     }
     let by_design = own.and_then(|o| o.place);
@@ -1007,7 +1009,9 @@ fn haystack(p: &Piece) -> String {
     let mut out = format!("{} {} {}\n{also}\n{} {page}", place.1, place.2, place.0.word(), p.label).to_lowercase();
     // "Brown & beige" would find brown for beige.
     let tint = p.tint.and_then(|t| t.name().split(' ').next()).unwrap_or("").to_lowercase();
-    for word in look.split([' ', ',', '&', '/']).chain([tint.as_str()]).chain(search::everyday(place.1, &look)) {
+    // A design says by its name what it looks like.
+    let all = format!("{look} {}", p.label).to_lowercase();
+    for word in look.split([' ', ',', '&', '/']).chain([tint.as_str()]).chain(search::everyday(place.1, &all)) {
         if !word.is_empty() && !search::has(&out, word) {
             out.push(' ');
             out += word;
@@ -1260,6 +1264,26 @@ impl Wardrobe {
             (Some(Slot::One), _) if new.body => same,
             (Some(n), Some(o)) => n.takes_off(o, same, mode),
         }
+    }
+
+    /// Whether putting `new` on takes `old` off.
+    pub fn swaps(&self, new: u32, old: u32) -> bool {
+        self.find(new).is_some_and(|n| self.replaces(n, old, Mode::Smart))
+    }
+
+    /// Whether the game puts such a piece on without a visit to a wardrobe. `true`: it stays on with
+    /// clothes the mod puts back, like a hat from the wheel or a haircut. `false`: it is only there
+    /// because they are gone, like underwear.
+    pub fn comes_by_itself(&self, hash: u32) -> Option<bool> {
+        if is_default_underwear(hash) {
+            return Some(false);
+        }
+        let p = self.find(hash)?;
+        if matches!(p.slot(), Some(Slot::Bra | Slot::Undies)) {
+            return Some(false);
+        }
+        let from_the_wheel = matches!(p.shelf(), Some(Shelf::Headwear | Shelf::Eyewear | Shelf::Masks | Shelf::Gloves | Shelf::Bags | Shelf::Armor));
+        (p.body || from_the_wheel).then_some(true)
     }
 
     /// Whether a second one of its kind can go on next to it: clothes, jewelry and tattoos.
@@ -1843,6 +1867,12 @@ pub mod tests {
     }
 
     #[test]
+    fn what_the_game_never_draws_is_left_out() {
+        let place = |hash, page| place_of(&raw(hash, "", kind(page), false), None);
+        assert!(place(0x25FD1F01, "Shoes").is_some() && place(NEVER_DRAWN[0], "Shoes").is_none() && place(1, LOOT).is_none());
+    }
+
+    #[test]
     fn the_model_says_who_a_piece_is_for() {
         let models = Models::read();
         let of = |build, page| models.all().find(|m| m.1.build == build && m.1.page == page).unwrap();
@@ -2124,8 +2154,13 @@ pub mod tests {
         let w = from_index();
         for row in search::EVERYDAY {
             let found = w.list(w.all(), &search::words(row.2), Filter::NONE, 5_000, Limit::NONE).0;
-            let of_row = |p: &Piece| p.place.is_some_and(|i| search::applies(row, PLACES[i].1, &p.haystack));
+            let look = |p: &Piece| format!("{} {}", p.haystack, p.label).to_lowercase();
+            let of_row = |p: &Piece| p.place.is_some_and(|i| search::applies(row, PLACES[i].1, &look(p)));
             assert!(found.iter().any(|i| of_row(&w.pieces[*i as usize])), "{row:?}");
+        }
+        for (words, name) in [("jordan 5", "Eris Rook 5 High"), ("chrome hearts", "Cross Patch Jeans"), ("cross jeans", "Cross Patch Jeans")] {
+            let found = w.list(w.all(), &search::words(words), Filter::NONE, 5_000, Limit::NONE).0;
+            assert!(found.iter().any(|i| w.pieces[*i as usize].label == name), "{words}: {}", found.len());
         }
     }
 

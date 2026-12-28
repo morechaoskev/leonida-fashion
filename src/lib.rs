@@ -13,6 +13,7 @@
 
 extern crate alloc;
 
+mod bed;
 mod body;
 mod bones;
 mod brands;
@@ -288,6 +289,7 @@ impl App {
         #[cfg(feature = "watch")]
         {
             dress::watch(g, &self.0.dresser);
+            bed::watch(g);
             lab::start(g, self);
         }
         self.0.keeper.start(g, &settings);
@@ -403,6 +405,7 @@ impl App {
     /// The menu opens: moves the camera on every frame from now on, if the game lets the mod do that.
     pub fn open_camera(&self, g: &Game<'_>) {
         self.0.openings.set(self.0.openings.get() + 1);
+        self.0.keeper.opened(g.now_ms());
         #[cfg(feature = "watch")]
         self.0.lab.open.set(Some(g.now_ms()));
         let s = self.settings();

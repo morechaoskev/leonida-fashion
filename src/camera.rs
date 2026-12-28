@@ -10,7 +10,7 @@ use core::f32::consts::PI;
 
 use viper::camera::{Camera, CameraView};
 use viper::query::Hits;
-use viper::{Game, Vec3};
+use viper::{EntityKind, Game, Vec3};
 use viper_rt::math::{forward, heading_of, look_rotation, wrap_angle};
 use viper_rt::sys;
 
@@ -45,12 +45,24 @@ const LONGEST_STEP: f32 = 0.1;
 /// The nearest it goes to a wall, and to the character because of one.
 const WALL_GAP: f32 = 0.2;
 const WALL_NEAREST: f32 = 0.4;
+/// With less room than this part of its distance even the widest view doesn't show enough, so it turns
+/// to a side with more: the nearest of these that has enough, in radians. Any other has to have so many
+/// times the room to be worth it.
+const CRAMPED: f32 = 0.6;
+const SIDES: [f32; 5] = [0.6, 1.2, 1.8, 2.4, PI];
+const WORTH: f32 = 1.25;
 /// A camera of the game this near to the character looks through their eyes: they have no head then.
 const EYES: f32 = 0.5;
 /// What keeps the camera from seeing the character. The game knows glass by a number of its own, and
 /// VIper has no name for it.
 const WALLS: Hits = Hits(Hits::MAP.0 | Hits::VEHICLES.0 | GLASS.0);
 pub const GLASS: Hits = Hits(64);
+/// A door is a loose thing to the game, like a chair or a cup. A thing is in the way if it is also there
+/// this far above what the camera looks at and this far to a side of it, in meters.
+const TALL: f32 = 0.5;
+const WIDE: f32 = 0.3;
+/// Something this near to the middle of the character is in their hands or on their back.
+const CARRIED: f32 = 0.45;
 /// So many ticks without a picture mean that the game doesn't draw through [`smooth`].
 const MISSES: u32 = 8;
 /// The way from the game's camera to a script camera and back.
@@ -228,8 +240,9 @@ impl Glide {
 /// The camera of the open menu.
 #[derive(Default)]
 pub struct Studio {
-    /// The angle from the character's front, and the front itself.
+    /// The angle from the character's front, how much more it is because of a wall, and the front itself.
     turn: f32,
+    detour: f32,
     front: f32,
     want: Pose,
     /// Where it was to be when the walls were looked at last, when that was, and how long to wait
@@ -255,6 +268,29 @@ pub struct Studio {
     leaving: Rc<RefCell<Vec<Camera>>>,
 }
 
+/// What a line from the character to the camera meets: how far away it is, and whether it is a loose thing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Met {
+    far: f32,
+    thing: bool,
+}
+
+/// The room on the way to the camera. `line` looks along it, that far aside and up, with loose things
+/// or without. `None` if it can't be told.
+fn room(line: impl Fn(f32, f32, bool) -> Option<Option<Met>>) -> Option<f32> {
+    let far = |met: Option<Met>| met.map_or(FARTHEST, |m| m.far - WALL_GAP);
+    let first = line(0.0, 0.0, true)?;
+    let Some(Met { far: near, thing: true }) = first else {
+        return Some(far(first));
+    };
+    let walls = far(line(0.0, 0.0, false)?);
+    let there = |aside, up| Some(line(aside, up, true)?.is_some_and(|m| m.far > CARRIED && (m.far - near).abs() < TALL));
+    if near > CARRIED && there(0.0, TALL)? && (there(WIDE, 0.0)? || there(-WIDE, 0.0)?) {
+        return Some(walls.min(near - WALL_GAP));
+    }
+    Some(walls)
+}
+
 /// Whether the menu's camera waits while the game shows another script camera. The game has one for
 /// whatever the character does by themselves, like leaning on a railing after the story has loaded,
 /// and that lasts until they are moved. Drawing over it does no harm, and it is back when the menu
@@ -262,6 +298,33 @@ pub struct Studio {
 /// first.
 fn has_to_wait(called: bool, leaving: bool) -> bool {
     !called || leaving
+}
+
+/// How far to turn from where a view has the camera, and the room there: not at all if there is `enough`,
+/// else to a side. `now` is how far it is turned already. `None` if the walls can't be told.
+fn way_around(now: f32, enough: f32, room: impl Fn(f32) -> Option<f32>) -> Option<(f32, f32)> {
+    let mut best = (0.0, room(0.0)?);
+    // A breath of the character must not make it go back and forth.
+    if best.1 >= enough * if now == 0.0 { 1.0 } else { WORTH } {
+        return Some(best);
+    }
+    if now != 0.0 {
+        best = (now, room(now)?);
+        if best.1 >= enough {
+            return Some(best);
+        }
+    }
+    for side in SIDES {
+        let (left, right) = (room(side)?, room(-side)?);
+        let it = if right > left { (-side, right) } else { (side, left) };
+        if it.1 >= enough {
+            return Some(it);
+        }
+        if it.1 > best.1 * WORTH {
+            best = it;
+        }
+    }
+    Some(best)
 }
 
 impl Studio {
@@ -291,7 +354,17 @@ impl Studio {
         self.turn += self.steer.turn * dt;
         (self.want.height, self.want.distance) = (to.height, to.distance);
         self.steer = Steer::of(m);
-        self.steering |= self.steer != Steer::NONE;
+        if self.steer != Steer::NONE && !self.steering {
+            // From here on the player says where it goes.
+            self.steering = true;
+            self.turn += core::mem::take(&mut self.detour);
+        }
+    }
+
+    /// How far it is turned because of a wall, and the room it has.
+    #[cfg(feature = "watch")]
+    pub fn walls(&self) -> (f32, f32) {
+        (self.detour, self.want.room)
     }
 
     pub fn is_on(&self) -> bool {
@@ -316,13 +389,29 @@ impl Studio {
         self.steer(m, dt);
         self.want.at = at;
         self.front += wrap_angle(heading - self.front);
-        self.want.angle = self.front + self.turn;
+        let straight = self.front + self.turn;
+        self.want.angle = straight + self.detour;
         if self.has_to_look(us) {
             // Not a free line of sight: as near as the first thing in the way. No answer: no change.
-            let (from, target) = self.want.line(self.want.distance);
-            let hit = g.time("walls", || g.raycast(target, from, WALLS, Some(&me.entity())));
-            if let Ok(hit) = hit {
-                self.want.room = hit.map_or(FARTHEST, |h| (h.position.distance(target) - WALL_GAP).max(WALL_NEAREST));
+            let (want, body) = (self.want, me.entity());
+            let room = |turn: f32| {
+                let (from, target) = Pose { angle: straight + turn, ..want }.line(want.distance);
+                let ahead = forward(straight + turn);
+                room(|aside, up, things| {
+                    let by = Vec3::new(ahead.y, -ahead.x, 0.0) * aside + Vec3::UP * up;
+                    let hits = if things { WALLS | Hits::OBJECTS } else { WALLS };
+                    let hit = g.time("walls", || g.raycast(target + by, from + by, hits, Some(&body))).ok()?;
+                    Some(hit.map(|h| Met {
+                        far: h.position.distance(target + by),
+                        thing: h.entity.is_some_and(|e| e.kind() == EntityKind::Object),
+                    }))
+                })
+            };
+            let way = if self.steering { room(0.0).map(|r| (0.0, r)) } else { way_around(self.detour, CRAMPED * want.distance, room) };
+            if let Some((detour, room)) = way {
+                self.detour = detour;
+                self.want.angle = straight + detour;
+                self.want.room = room.max(WALL_NEAREST);
             }
             let now = sys::now_us();
             (self.seen, self.seen_at) = (self.want, now);
@@ -427,7 +516,7 @@ impl Studio {
 
     /// Gives the picture back to the game.
     pub fn stop(&mut self, g: &Game<'_>) {
-        self.moved = 0;
+        (self.moved, self.detour) = (0, 0.0);
         self.let_go();
         let was_drawn = core::mem::take(&mut self.drawn);
         let Some(cam) = self.cam.take() else {
@@ -509,6 +598,43 @@ mod tests {
         assert!(from.distance(target) < 2.0);
         assert!(fov > FOV && fov <= WIDE_FOV);
         assert_eq!(Pose { room: 0.4, ..p }.shot().2, WIDE_FOV);
+    }
+
+    #[test]
+    fn a_door_is_a_wall_and_a_chair_is_not() {
+        let met = |far, thing| Some(Some(Met { far, thing }));
+        // Nothing, a wall, and no answer.
+        assert_eq!(room(|_, _, _| Some(None)), Some(FARTHEST));
+        assert_eq!(room(|_, _, _| met(2.0, false)), Some(2.0 - WALL_GAP));
+        assert_eq!(room(|_, _, _| None), None);
+        // A door 1 m away, in front of a wall that is 3 m away. It ends 0.1 m left of the middle.
+        let door = |aside: f32, _: f32, things: bool| if things && aside > -0.1 { met(1.0, true) } else { met(3.0, false) };
+        assert_eq!(room(door), Some(1.0 - WALL_GAP));
+        // The back of a chair, a lamp post, and what the character holds.
+        let chair = |_: f32, up: f32, things: bool| if things && up < 0.2 { met(1.0, true) } else { met(3.0, false) };
+        let post = |aside: f32, _: f32, things: bool| if things && aside.abs() < 0.1 { met(1.0, true) } else { met(3.0, false) };
+        let held = |_: f32, _: f32, things: bool| if things { met(0.3, true) } else { Some(None) };
+        assert_eq!((room(chair), room(post), room(held)), (Some(3.0 - WALL_GAP), Some(3.0 - WALL_GAP), Some(FARTHEST)));
+    }
+
+    #[test]
+    fn a_wall_right_in_front_is_seen_from_the_side() {
+        // A wall 0.6 m in front of the character, who has a lot of room behind them.
+        let wall = |turn: f32| Some(if turn.cos() > 0.05 { (0.6 / turn.cos() - WALL_GAP).min(FARTHEST) } else { FARTHEST });
+        let (turn, room) = way_around(0.0, 1.4, wall).unwrap();
+        assert!(turn.abs() == 1.2 && room >= 1.4, "{turn} {room}");
+        // It stays there until there is clearly enough room again.
+        assert_eq!(way_around(turn, 1.5, |t| Some(if t == 0.0 { 1.6 } else { 3.0 })), Some((turn, 3.0)));
+        assert_eq!(way_around(turn, 1.5, |_| Some(2.0)), Some((0.0, 2.0)));
+        // Enough room: nothing changes. None anywhere: only for a side that is clearly better.
+        assert_eq!(way_around(0.0, 1.5, |_| Some(1.5)), Some((0.0, 1.5)));
+        assert_eq!(way_around(0.0, 1.5, |t| Some(if t == 0.0 { 1.0 } else { 1.1 })), Some((0.0, 1.0)));
+        assert_eq!(way_around(0.0, 1.5, |t| Some(if t == -1.8 { 1.4 } else { 0.5 })), Some((-1.8, 1.4)));
+        assert_eq!(way_around(0.6, 1.5, |_| None), None);
+        // Whoever steers goes on from where the picture is, and isn't turned any more.
+        let mut s = Studio { detour: 1.2, ..Studio::default() };
+        s.steer(Moves { turn: 1.0, ..Moves::default() }, 0.05);
+        assert!(s.steering && s.detour == 0.0 && near(s.turn, 1.2));
     }
 
     #[test]

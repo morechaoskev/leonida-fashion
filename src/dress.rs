@@ -22,6 +22,7 @@ use core::cell::RefCell;
 use viper::appearance::{Item, Outfit};
 use viper::{DeathState, Error, Flow, Game, Model, Ped, Player, Result, ScriptHandle};
 
+use crate::bed;
 use crate::bones;
 use crate::catalog;
 use crate::fast::{self, Ready};
@@ -76,6 +77,7 @@ const DOUBTS: u8 = 4;
 
 const UNSEEN: &str = "it doesn't show on your character";
 const CHANGING: &str = "the game is changing your clothes; try again in a moment";
+const REFUSED: &str = "the game won't change your clothes right now; put down what you carry and try again in a moment";
 const TOO_MUCH: &str = "your character wears about as much as the game can handle; take something off first";
 
 /// What didn't work, for the player to read: without a capital letter and a full stop.
@@ -249,6 +251,8 @@ struct State {
     uses: u64,
     /// Pieces in a row that were not drawn.
     doubts: u8,
+    /// The game refused to put the kept clothes on.
+    refused: bool,
     /// Kept pieces the game didn't take for this character, though it has them.
     lacks: (Option<ScriptHandle>, Vec<Item>),
     /// Whether the game's rules are where the mod expects them, whether the player wants more on than
@@ -263,6 +267,8 @@ struct State {
     apart: BTreeSet<(u32, u32)>,
     /// The bones of an outfit can be counted.
     counts: bool,
+    /// Which main character the player is, whatever they look like.
+    lead: Option<usize>,
 }
 
 /// What the player wears, as the menu shows it.
@@ -288,7 +294,7 @@ fn is_lead(g: &Game<'_>) -> bool {
 }
 
 /// Whether the model is Lucia's; `None` if it is neither hers nor Jason's.
-fn female_lead(model: Model) -> Option<bool> {
+pub fn female_lead(model: Model) -> Option<bool> {
     LEADS.iter().position(|l| *l == model.hash()).map(|i| i == 1)
 }
 
@@ -418,6 +424,11 @@ impl Dresser {
         s.adds = on && s.knows_rules && fast::sees_all();
     }
 
+    /// Which main character the player is.
+    pub fn set_lead(&self, lead: Option<usize>) {
+        self.0.borrow_mut().lead = lead;
+    }
+
     /// Whether the game can have several pieces of one kind on.
     pub fn is_adding(&self) -> bool {
         self.0.borrow().adds
@@ -507,6 +518,16 @@ impl Dresser {
         if let Ok((who, _)) = subject(g) {
             self.0.borrow_mut().lack(who, items.into_iter());
         }
+    }
+
+    /// Whether the game refused to put the kept clothes on since the last call.
+    pub fn take_refusal(&self) -> bool {
+        core::mem::take(&mut self.0.borrow_mut().refused)
+    }
+
+    /// Looks after those too again.
+    pub fn do_with_all(&self) {
+        self.0.borrow_mut().lacks = Default::default();
     }
 
     /// What was worn before the last change.
@@ -663,6 +684,7 @@ impl Dresser {
         }
         let (items, what) = s.plan(&real, pick, mode, model, female)?;
         let items = in_their_styles(items, &real);
+        bed::get_dressed(g, s.lead);
         if s.trial.is_none() {
             self.lift(&mut s, g, &real);
             let home = fast::prepare(g, &real).map_err(reason)?;
@@ -1134,6 +1156,8 @@ impl Dresser {
             items = s.wardrobe.with_underwear(items, female);
         }
         let items = in_their_styles(items, &real);
+        // Whoever gets changed is not in their clothes for bed any more.
+        bed::get_dressed(g, s.lead);
         self.part(&mut s, g, who);
         if is_whole {
             if !s.before.iter().any(|b| b.0 == model) {
@@ -1276,7 +1300,12 @@ impl Dresser {
         let can_see = s.can_see(g, &job);
         if !self.send(s, g, job.who, ready.outfit, job.items.clone(), Some(job.clone())) {
             ready.outfit.release(g);
-            return Err(reason(Error::EntityGone));
+            let Some(p) = g.ped_from_handle(job.who) else { return Err(reason(Error::EntityGone)) };
+            // They are still there: the game doesn't take clothes now, like while they carry loot.
+            let (on, drawn) = (s.on(g, &p, job.who).map_or(0, |on| on.len()), fast::drawn(&p).len());
+            viper::log!("{}: the game refused {} pieces; {on} on, {drawn} drawn, {:?} bones", job.what, job.items.len(), fast::bones());
+            s.refused |= job.is_for == For::Kept;
+            return Err(REFUSED.to_string());
         }
         s.busy = None;
         if job.is_for == For::Trial {

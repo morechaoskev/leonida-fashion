@@ -85,7 +85,7 @@ Under the GPL (3.0 or later):
   loading NPC clothing sets, the steps for changing clothes and for becoming someone else, the names
   of the characters, the camera distances, and more controls for the shape of the body. That mod also has
   face sliders and presets.
-- [Modmee's Character Editor](https://github.com/Modmee/modmee-character-editor): how to move the
+- [Modmee's Character Editor](https://github.com/Modmee/modmee-character-editor): which clothes the game puts on somebody in bed, and how to move the
   camera on every frame.
 - VIper's Better Outfit Layers: that the game lets a character wear several pieces of one kind.
 - [VIper](https://github.com/viper-community/viper): the framework the mod is written with and which is

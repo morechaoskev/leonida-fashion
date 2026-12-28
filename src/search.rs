@@ -52,6 +52,9 @@ pub const EVERYDAY: &[(&str, &str, &str)] = &[
     ("Underwear & bikini bottoms", "thong", "panties"),
     ("Shoes", "court", "high heels pumps stilettos"),
     ("Shoes", "sneakers", "trainers kicks"),
+    // What they look like.
+    ("Shoes", "rook", "jordan"),
+    ("Pants", "cross patch", "chrome hearts gothic"),
     ("Shoes", "brogues", "dress formal"),
     ("Shoes", "derby", "dress formal"),
     ("Shoes", "monk", "dress formal"),

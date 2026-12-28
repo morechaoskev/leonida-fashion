@@ -253,7 +253,7 @@ keeping both characters and clothes.
 | Armor & holsters | 217 | Body armor, holsters, loadouts |
 | Badges, patches & extras | 238 | Badges, patches, pins, aprons, towels |
 
-That is what version 0.6.0 lists for game version 1.0.2.1: about 50,000 pieces, with every color of a design
+That is what version 0.6.1 lists for game version 1.0.2.1: about 50,000 pieces, with every color of a design
 counted as one. 417 of them are for big bodies. The menu shows about 8,400 rows for Jason and as many for Lucia,
 because all colors of a design share one and the other body's clothes are hidden.
 
@@ -307,9 +307,9 @@ only in `%LOCALAPPDATA%\VIper\mods`; in `vodka\mods` nothing starts it.
 hour before its last changes, with Jason. The looks saved under the old name came along, his hair, a necklace
 and Kodak Black's chain stayed on, the sliders and ready-made bodies changed his shape, he wore the tattoos of
 three characters and then had his own again, and a saved outfit came back whole: 37 of 37 pieces. Lucia tried
-on dresses. The game kept 60 pictures a second with the menu open. **What was changed after that has only passed the automatic
-checks so far:** clothes of NPCs on the same pages as the others, new names for some shoes and jackets, more
-pieces in the lists, the way back to your own body, and that some sunglasses came off again after a moment.
+on dresses. The game kept 60 pictures a second with the menu open. An early build of v0.6.1 passed a shorter
+test. **What came after that has only passed the automatic checks so far:** clothes that stay on after rides,
+missions and the wheel, the message while you carry loot, getting dressed out of bed, and the camera beside walls.
 Earlier versions: v0.5.1 kept Lucia's underwear on, v0.5.0 also loaded from VISE's `plugins` folder and turned
 Jason into Lucia, and v0.4.1 kept six necklaces, two watches and a T-shirt under a hoodie on together. Other
 mods that dress or swap the player were not tried together with this one.

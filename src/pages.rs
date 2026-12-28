@@ -13,7 +13,7 @@ use viper::Model;
 use crate::body::{self, Area};
 use crate::brands::{BRANDS, GROUPS};
 use crate::designs::Tint;
-use crate::dress::Worn;
+use crate::dress::{self, Worn};
 use crate::dump;
 use crate::icons::{self, Icon};
 use crate::layers::Mode;
@@ -469,6 +469,10 @@ const fn icon_of(area: Area) -> Icon {
 fn shape(now: &Now) -> Vec<Entry> {
     let seen = match now.body {
         Some(Ok(seen)) => seen,
+        // Jason and Lucia can always be shaped, unless the game has their body busy.
+        Some(Err(body::NO_BODY)) if now.model.and_then(dress::female_lead).is_some() => {
+            return vec![Entry::message(icon::INFO, "Not right now").about("Put down what you carry, wait a moment, then open this page again.")];
+        }
         Some(Err(why)) => return vec![Entry::message(icon::WARNING, "Not on this body").about(why)],
         None => return vec![Entry::message(icon::INFO, "Nobody to shape right now")],
     };
@@ -1043,6 +1047,8 @@ fn settings(now: &Now) -> Vec<Entry> {
         ),
         Entry::action(icon::REPAIR, "Repair my look now", Act::Repair)
             .about("Loads all your clothes again and puts them on, for when something is missing or looks wrong."),
+        Entry::message(icons::of_shelf(Shelf::Underwear), "Underwear always stays on")
+            .about("Jason and Lucia never end up naked. To choose what they keep on, go to Underwear & swimwear."),
         Entry::action(icon::BACK, "Put everything back", Act::PutBack)
             .detail(if now.changed { "" } else { "nothing changed" })
             .about("Puts you back in what you wore before your first change."),

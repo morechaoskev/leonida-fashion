@@ -12,7 +12,6 @@ use core::sync::atomic::Ordering;
 use viper::appearance::Item;
 use viper::{Flow, Game, Model};
 
-use crate::body::{MUSCLE, WEIGHT};
 use crate::dress::{self, Dresser, Pick};
 use crate::kinds::PLACES;
 use crate::layers::Mode;
@@ -78,6 +77,15 @@ enum Do {
     Lose(bool),
     /// Puts on every piece of a page, one after the other, and says which don't show.
     Each(&'static str),
+    /// The same with these.
+    These(&'static str, &'static [u32]),
+    /// Walks away from the bed, if nobody did yet.
+    Away,
+    /// Turns the character this way, in degrees.
+    Face(u16),
+    /// Writes to the log where the character is, how far the camera turned because of a wall and how
+    /// far it can go.
+    Walls(&'static str),
     /// Puts on all the tattoos of a character, by the game's name for them.
     Ink(&'static str),
     /// Moves a slider of the body to a number.
@@ -95,6 +103,9 @@ enum Do {
     See(Option<View>),
     /// Opens a page of clothes, like Necklaces.
     Page(&'static str),
+    /// Opens a page of a kind of clothes, like High tops of Shoes, and a brand's first page.
+    Branch(&'static str, &'static str),
+    Brand(&'static str),
     /// Asks for a picture.
     Shot(&'static str),
     /// Remembers what is worn, and says what is different from that now.
@@ -105,115 +116,92 @@ use Do::*;
 
 /// For a game with a character of its own, and a copy of the player's looks.
 const PLAN: &[Do] = &[
+    Away,
     Be(0),
-    Idle(12_000),
-    // What the mod kept under its old name.
+    Idle(9_000),
+    // What the mod kept, after the bed.
+    Walls("at-first"),
     Look("kept", "Necklaces"),
     Hair("kept"),
-    // The shape of the body. The camera looks at all of him.
-    Body("own"),
-    Slide(WEIGHT, 100),
+    See(Some(WHOLE)),
     Idle(1_500),
-    Body("heavy"),
-    Slide(WEIGHT, -100),
-    Idle(1_500),
-    Body("thin"),
-    Slide(WEIGHT, 0),
-    Slide(MUSCLE, 100),
-    Idle(1_500),
-    Body("muscle"),
-    OwnBody,
-    Shaped(3),
-    Idle(1_500),
-    Body("type"),
-    Ask(Act::Open(Screen::Shape(None))),
-    Idle(1_500),
-    Shot("page-body"),
-    Ask(Act::Nothing),
-    OwnBody,
-    Idle(1_500),
-    Body("own-again"),
-    // Tattoos of others: a set of small ones, one over the whole upper body, a single one with it, and
-    // somebody else's over the whole body.
-    Strip(Shelf::Outerwear),
-    Strip(Shelf::Tops),
-    Ink("cs_mario_the_dancer"),
-    Look("tattoos-of-mario", "T-shirts"),
-    Ink("cs_dwnply"),
-    Look("tattoos-of-dwnply", "T-shirts"),
-    See(Some(views::UPPER)),
-    Ask(Act::Open(Screen::Ink(None))),
-    Idle(1_500),
-    Shot("page-tattoos"),
-    Ask(Act::Nothing),
-    Put(0x5E04_1B9A, 0),
-    Look("tattoos-and-one", "T-shirts"),
-    Ink("cs_brittney_billysgang"),
-    Look("tattoos-of-brittney", "T-shirts"),
-    Back,
-    // What the menu didn't have before.
+    Shot("page-kept"),
+    // What didn't stay on because of the clothes for bed.
     Put(0x0C85_8CB4, 0),
     Put(0x10E6_9325, 0),
-    Put(0x0814_D3E6, 0),
-    Look("new", "Necklaces"),
-    Look("new-face", "Sunglasses"),
-    Back,
-    // The chain that was gone.
     Put(0x9586_12AE, 0),
+    Look("cap-glasses-chain", "Sunglasses"),
     Idle(20_000),
-    Look("chain", "Necklaces"),
-    See(Some(views::UPPER)),
-    Page("Necklaces"),
-    Idle(1_500),
-    Shot("page-chains"),
-    Ask(Act::Nothing),
-    // An outfit with it: saved, everything taken off, and put on again. Remembering what is worn doesn't
-    // take anything off either.
-    Ask(Act::Open(Screen::Saved)),
-    Ask(Act::SaveOutfit(None)),
-    Mark,
-    Shot("my-outfits"),
-    Ask(Act::KeepNow),
-    Idle(3_000),
-    Same("after remembering"),
-    Strip(Shelf::Jewelry),
-    Strip(Shelf::Tops),
-    Strip(Shelf::Bottoms),
-    Strip(Shelf::Hair),
-    Same("with a lot of it off"),
-    Ask(Act::Open(Screen::SavedOne(1))),
-    Shot("one-outfit"),
-    Ask(Act::LoadOutfit(1)),
-    Idle(3_000),
-    Same("with the outfit on again"),
-    Look("outfit", "Necklaces"),
-    // The pages that are new.
-    Ask(Act::Nothing),
-    Ask(Act::Open(Screen::Recent)),
-    Shot("recently-worn"),
-    Ask(Act::Nothing),
-    Ask(Act::Open(Screen::Shape(None))),
-    Shot("body-shape"),
-    Ask(Act::Nothing),
-    Ask(Act::Open(Screen::Ink(None))),
-    Shot("by-character"),
-    Ask(Act::Nothing),
-    Ask(Act::DropOutfit(1)),
-    Back,
-    // More pictures for the mod's page.
-    Be(1),
-    Idle(3_000),
-    Put(0, 0x2C86_8A97),
+    Look("cap-glasses-chain-after", "Necklaces"),
+    // The three straps, in each color.
+    Put(0x25FD_1F01, 0),
+    Look("straps-a", "Shoes"),
+    Put(0x3FB2_7E20, 0),
+    Look("straps-b", "Shoes"),
+    Put(0x1CE0_1697, 0),
+    Look("straps-c", "Shoes"),
+    Put(0xAF2C_9690, 0),
+    // The jeans with the crosses.
+    Put(0xC3EE_C7E4, 0),
+    Look("cross-light-blue", "Pants"),
     See(Some(WHOLE)),
-    Page("Dresses"),
-    Idle(3_000),
-    Shot("page-dresses"),
-    Ask(Act::Nothing),
     Idle(1_500),
-    Shot("page-home"),
-    Back,
+    Shot("page-cross-1"),
+    Put(0x052E_6D72, 0),
+    Look("cross-light-gray", "Pants"),
+    See(Some(WHOLE)),
+    Idle(1_500),
+    Shot("page-cross-2"),
+    Put(0x21BD_79FE, 0),
+    Look("cross-light-gray-2", "Pants"),
+    See(Some(WHOLE)),
+    Idle(1_500),
+    Shot("page-cross-3"),
+    Put(0xC61C_EDC7, 0),
+    Look("graffiti", "Pants"),
+    See(Some(WHOLE)),
+    Idle(1_500),
+    Shot("page-graffiti"),
+    Put(0xC3EE_C7E4, 0),
+    Branch("Pants", "Jeans"),
+    Idle(1_500),
+    Shot("page-jeans"),
+    Ask(Act::Nothing),
+    // The camera, whatever they face.
+    See(Some(WHOLE)),
+    Face(0),
+    Idle(1_800),
+    Walls("page-face-0"),
+    Face(45),
+    Idle(1_800),
+    Walls("page-face-45"),
+    Face(90),
+    Idle(1_800),
+    Walls("page-face-90"),
+    Face(135),
+    Idle(1_800),
+    Walls("page-face-135"),
+    Face(180),
+    Idle(1_800),
+    Walls("page-face-180"),
+    Face(225),
+    Idle(1_800),
+    Walls("page-face-225"),
+    Face(270),
+    Idle(1_800),
+    Walls("page-face-270"),
+    Face(315),
+    Idle(1_800),
+    Walls("page-face-315"),
+    // Lucia's clothes, and his again.
+    Be(1),
+    Idle(6_000),
+    Look("kept-lucia", "Necklaces"),
     See(None),
     Be(0),
+    Idle(6_000),
+    Look("kept-again", "Necklaces"),
+    Back,
 ];
 
 /// For a game that somebody plays: only with the character they are, and all of it is taken back.
@@ -249,6 +237,9 @@ const LIVE: &[Do] = &[
     Look("idle-after", "Jackets"),
     Tell("the test is done. Thank you, you can press anything again"),
 ];
+
+/// Whether to look at everyone in the game afterwards for pieces the lists don't have. It takes five minutes.
+const SURVEY: bool = false;
 
 /// Whether the player tests it in their own game, not in one that is started for it.
 fn is_live() -> bool {
@@ -406,6 +397,8 @@ pub fn start(g: &Game<'_>, app: &App) {
     // The controls of the body before anything was moved.
     let mut body: Vec<(u32, f32)> = Vec::new();
     let mut marked: Vec<u32> = Vec::new();
+    // How often they were told to leave the bed.
+    let mut away = 0usize;
     // Until when nobody does anything, and what was in the log about it last.
     let (idle, mut told, mut second) = (Cell::new(0u64), String::new(), 0u64);
     g.every(50, move |g| {
@@ -452,7 +445,7 @@ pub fn start(g: &Game<'_>, app: &App) {
         let Some(step) = plan().get(at) else {
             lab.view.set(None);
             viper::log!("LAB done");
-            if !is_live() {
+            if SURVEY && !is_live() {
                 crate::survey::start(g, &app, core::mem::take(&mut base));
             }
             return Ok(Flow::Stop);
@@ -472,11 +465,14 @@ pub fn start(g: &Game<'_>, app: &App) {
             }
             return Ok(Flow::Continue);
         }
-        if let Each(page) = step {
+        if let Each(page) | These(page, _) = step {
             lab.view.set(PLACES.iter().position(|p| p.1 == *page).map(views::of_place));
             let Some((left, on, has_picture)) = each.as_mut() else {
-                let all = w.pieces[..w.totals.listed].iter().rev().filter(|p| p.page() == *page);
-                let all: Vec<Item> = all.filter_map(|p| Some(Item { hash: p.hash, variant: *p.variants.first()? })).collect();
+                let item = |p: &crate::wardrobe::Piece| Some(Item { hash: p.hash, variant: *p.variants.first()? });
+                let all: Vec<Item> = match step {
+                    These(_, all) => all.iter().rev().filter_map(|h| w.find(*h)).filter_map(item).collect(),
+                    _ => w.pieces[..w.totals.listed].iter().rev().filter(|p| p.page() == *page).filter_map(item).collect(),
+                };
                 viper::log!("LAB each of {page}: {}", all.len());
                 each = Some((all, None, false));
                 return Ok(Flow::Continue);
@@ -514,6 +510,7 @@ pub fn start(g: &Game<'_>, app: &App) {
             return Ok(Flow::Continue);
         }
         (at, from) = (at + 1, now);
+        let mut at_again = false;
         match *step {
             Wear(page, n) => wear(g, &w, &d, piece(g, &w, page, Group::Own, n), Mode::Smart, &mut wanted),
             Put(his, hers) => {
@@ -683,6 +680,16 @@ pub fn start(g: &Game<'_>, app: &App) {
                     lab.ask.borrow_mut().push(Act::Open(Screen::List(spot, Filter::NONE)));
                 }
             }
+            Branch(kind, name) => {
+                let of = w.tree.iter().position(|b| b.label == kind);
+                let page = of.and_then(|i| w.tree[i..].iter().find(|b| b.label == name && b.spot.depth > w.tree[i].spot.depth));
+                viper::log!("LAB page {kind} / {name}: {}", page.map_or(0, |b| b.spot.to - b.spot.from));
+                lab.ask.borrow_mut().extend(page.map(|b| Act::Open(Screen::List(b.spot, Filter::NONE))));
+            }
+            Brand(name) => {
+                let brand = crate::brands::BRANDS.iter().position(|b| b.0 == name).unwrap_or(0) as u8;
+                lab.ask.borrow_mut().push(Act::Open(Screen::Brand(brand)));
+            }
             Shot(name) => viper::log!("PICTURE {name}"),
             Mark => marked = d.worn(g).items.iter().map(|i| i.hash).collect(),
             Same(when) => {
@@ -690,8 +697,35 @@ pub fn start(g: &Game<'_>, app: &App) {
                 let without = |all: &[u32], other: &[u32]| -> Vec<u32> { all.iter().copied().filter(|h| !other.contains(h)).collect() };
                 viper::log!("LAB {when}: {} of {} pieces on, gone {:08X?}, new {:08X?}", now.len(), marked.len(), without(&marked, &now), without(&now, &marked));
             }
-            Look(..) | Each(_) => {}
+            Away => {
+                let (me, bed) = (g.player()?, app.keeper().bed());
+                let at = me.position()?;
+                viper::log!("LAB at {at:?}, bed {bed:?}, try {away}");
+                if let Some(bed) = bed.filter(|_| away < 8) {
+                    let to = bed + viper_rt::math::forward(away as f32 * core::f32::consts::PI / 4.0) * 4.0;
+                    viper::log!("LAB walks to {to:?}: {:?}", me.go_to(to, viper::Gait::Walk).map(|_| ()));
+                    (at_again, from) = (true, now + 4_500);
+                    away += 1;
+                }
+            }
+            Face(degrees) => {
+                let me = g.player()?;
+                viper::log!("LAB faces {degrees}: {:?}", me.set_heading(f32::from(degrees).to_radians()));
+            }
+            Walls(name) => {
+                let me = g.player()?;
+                let (detour, room) = app.studio().walls();
+                viper::log!(
+                    "LAB walls {name}: at {:?}, faces {:.0}, the camera turned {:.0} degrees and has {room:.2} m",
+                    me.position()?,
+                    me.heading()?.to_degrees(),
+                    detour.to_degrees()
+                );
+                viper::log!("PICTURE {name}");
+            }
+            Look(..) | Each(_) | These(..) => {}
         }
+        at -= usize::from(at_again);
         Ok(Flow::Continue)
     });
 }

@@ -923,12 +923,14 @@ m19|Hinterland Gilet|20603C91kBlack|43420234bFaded Indigo|590D2DCAnTan
 w7|Adorn Baggy Jeans|0161CA1EgLight Gray Wash Paisley
 w|Baggy Cargo Jeans|97B29BB9bLight Faded Indigo & Silver
 w|Baggy Jeans|0FB30FE7kBlack Leather|96B69F10kBlack Sequin|7D8EEBA1pBlossom Pink|CDAA0AAEkDark Faded Black|8EC98E16eGreen Acid Wash|6227B4D3bIndigo Checkered|9903A28AbIndigo Pinstripe|A27BB336-Light Stonewash|A5AC3CFBbMedium Faded Indigo|4DF48B49-Medium Stonewash|FB1D6598eMuted Green|DF8DAE75bTwo-Tone Indigo
+M|Cross Patch Jeans|C3EEC7E4bLight Blue|052E6D72gLight Gray|21BD79FEgLight Gray 2
 w|Discount Patched Jeans|A8B2D707nMedium Sand Wash
 w|Distressed High Waisted Jeans|C7C09526kBlack Overdye|EB4A5C39bMedium Faded Indigo|FC5FFE64nMedium Sand Wash
 m|Distressed Leather Jeans|1B3B55D9kBlack
 m|Distressed Regular Fit Jeans|6FA72E98nDark Sand Wash|7972422EnLight Sand Wash|6E5E2C0AnMedium Sand Wash|4476C8C8eMuted Green
 m|Distressed Slim Fit Jeans|22E2568EbRaw Indigo
 w|Embroidered Frayed Jeans|566D9D6CbRaw Indigo
+M|Graffiti Patch Jeans|C61CEDC7bDark Indigo
 w|High Waisted Ripped Jeans|0595AD5AkBlack Acid Wash|855230C4bLight Indigo Acid Wash|B274EA8BnMedium Sand Wash
 w|Loose Fit Cuffed Jeans|7D92B7E0-Medium Bleach Wash|A0367D27bMedium Faded Indigo|6A51115DbRaw Indigo
 m|Loose Fit Jeans|3D05485DnDark Brown|74C337F0bDark Faded Indigo|7D064876rDeep Red|8D415A60bFaded Dark Indigo|9F58FE8FbFaded Indigo|34C437DBeGreen Acid Wash|B2C8256DbLight Faded Indigo|8F51ED0DgLight Gray Wash|99980199bMedium Faded Indigo|21D291F8gStone Gray & Black Stitching

@@ -112,6 +112,9 @@ pub const PARTS: [Part; 36] = [
     part("Neck muscle", Back, 0x97D1_11CF, 0x260C_5EFD, Muscle),
 ];
 
+/// Why there is nothing to shape: always so for some people, and now and then for Jason and Lucia.
+pub const NO_BODY: &str = "This character's body can't be changed.";
+
 /// The two sliders for all of the body come after those of the parts.
 pub const WEIGHT: usize = PARTS.len();
 pub const MUSCLE: usize = WEIGHT + 1;
@@ -638,7 +641,7 @@ impl Body {
         if s.works == Some(false) {
             return Err("This version of the game isn't known yet, or another mod changes bodies already.");
         }
-        let Some((model, _)) = s.body.filter(|_| found) else { return Err("This character's body can't be changed.") };
+        let Some((model, _)) = s.body.filter(|_| found) else { return Err(NO_BODY) };
         Ok(Seen { shape: s.shape(model), sliders: s.controls.sliders() })
     }
 
