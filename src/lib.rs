@@ -25,6 +25,9 @@ mod dress;
 mod dump;
 mod fast;
 mod fit;
+mod gpu;
+mod guise;
+mod hotkey;
 mod icons;
 mod inputs;
 mod keeper;
@@ -33,6 +36,7 @@ mod known;
 #[cfg(feature = "watch")]
 mod lab;
 mod layers;
+mod lift;
 mod menu;
 mod models;
 mod names;
@@ -73,6 +77,7 @@ use viper::{Button, Flow, Game, GameEvent, Key, Mod};
 use body::Body;
 use camera::Studio;
 use dress::{Answer, Dresser};
+use guise::Guise;
 use keeper::Keeper;
 use layers::Mode;
 use panel::Panel;
@@ -130,6 +135,8 @@ const MENU_KEY: &str = "F3";
 const READ_EVERY_MS: u64 = 3_000;
 /// How often the start tries to read it.
 const READ_TRIES: u32 = 20;
+/// How often the height of a borrowed face is looked at.
+const LEVEL_MS: u64 = 100;
 /// How long after the menu the camera's change to the game's code goes.
 const CAMERA_BACK_MS: u64 = 800;
 
@@ -179,11 +186,15 @@ fn register(m: &mut Mod) {
         if matches!(event, GameEvent::PlayerSpawned { .. } | GameEvent::PlayerModelChanged { .. }) {
             bodies.0.keeper.new_body(g);
             bodies.0.people.new_body(g);
+            bodies.0.guise.new_body(g);
         }
         Ok(())
     });
     let settings = app.clone();
-    m.on_config_reload(move |_| settings.0.stale.set(true));
+    m.on_config_reload(move |c| {
+        settings.set_key(c.get(hotkey::SETTING).unwrap_or(MENU_KEY));
+        settings.0.stale.set(true);
+    });
     // Leave nothing behind when a rebuilt copy replaces this one.
     m.on_unload(move |g| {
         app.studio().stop_now(g);
@@ -193,6 +204,7 @@ fn register(m: &mut Mod) {
         app.panel().release(g);
         let mut worn = app.dresser().release(g);
         worn.extend(app.people().release(g));
+        worn.extend(app.guise().release());
         sets::release(&worn);
         // The next copy couldn't tell the main characters' own models from these.
         g.restore_all_models();
@@ -210,10 +222,13 @@ struct Shared {
     dresser: Dresser,
     people: People,
     keeper: Keeper,
+    guise: Guise,
     body: Body,
     settings: Cell<Settings>,
     /// The player edited the settings outside the menu.
     stale: Cell<bool>,
+    /// What opens the menu, as the settings have it.
+    key: RefCell<String>,
     panel: RefCell<Panel>,
     studio: RefCell<Studio>,
     /// Whether the smooth camera worked when it was tried last: once is enough if it doesn't here.
@@ -259,6 +274,7 @@ fn game_name(g: &Game<'_>, hash: u32) -> Option<String> {
 impl App {
     /// The settings, what was kept, and the first read of the list.
     fn start(&self, g: &Game<'_>, key: &str) {
+        self.set_key(key);
         let mut settings = Settings::load(g);
         if keeper::SMOOTH_CAMERA.has_failed(g) {
             settings.smooth_camera = false;
@@ -292,9 +308,16 @@ impl App {
             bed::watch(g);
             lab::start(g, self);
         }
+        self.0.dresser.set_outfits(self.0.keeper.outfits());
         self.0.keeper.start(g, &settings);
+        self.0.guise.start(g);
         self.0.body.start(g);
         self.panel().load(g);
+        let me = self.clone();
+        g.every(LEVEL_MS, move |g| {
+            me.0.guise.level(g);
+            Ok(Flow::Continue)
+        });
         let me = self.clone();
         g.every(keeper::EVERY_MS, move |g| {
             let s = &me.0;
@@ -304,7 +327,7 @@ impl App {
             bones::report();
             palettes::report();
             s.people.tick(g);
-            s.keeper.tick(g, &s.settings.get(), &me.wardrobe(), &s.people, &s.dresser);
+            s.keeper.tick(g, &s.settings.get(), &me.wardrobe(), &s.people, &s.dresser, &s.guise);
             Ok(Flow::Continue)
         });
         self.start_reading(g, key);
@@ -362,6 +385,10 @@ impl App {
         self.0.keeper.clone()
     }
 
+    pub fn guise(&self) -> Guise {
+        self.0.guise.clone()
+    }
+
     pub fn body(&self) -> Body {
         self.0.body.clone()
     }
@@ -376,6 +403,15 @@ impl App {
 
     pub fn settings(&self) -> Settings {
         self.0.settings.get()
+    }
+
+    /// The key that opens the menu; the first one if there are several.
+    pub fn key(&self) -> String {
+        self.0.key.borrow().split(',').next().unwrap_or("").trim().to_string()
+    }
+
+    pub fn set_key(&self, key: &str) {
+        *self.0.key.borrow_mut() = key.to_string();
     }
 
     pub fn change_settings(&self, g: &Game<'_>, change: impl FnOnce(&mut Settings)) -> Answer {

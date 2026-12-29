@@ -8,6 +8,9 @@ import Rows;
 
 /** The name of the mod: glass letters, drawn from their outlines so that nothing gets cut off. */
 class Title extends Sprite {
+	var chip:Shape;
+	var key:TextField;
+
 	public function new() {
 		super();
 		var art = new Shape();
@@ -15,11 +18,18 @@ class Title extends Sprite {
 		var g = art.graphics;
 		write(g, Logo.PLAIN, [0xFFFFFF, 0xFFE3F4, 0xD9F3FF]);
 		write(g, Logo.SCRIPT, [0xFF4FB8, 0xC77DFF, 0x3FD0FF]);
-		var s = new Shape();
-		addChild(s);
-		Paint.lens(s.graphics, RowView.W - 46, 11, 46, 30, 15);
-		var key = Txt.strong(this, 13, TextFormatAlign.CENTER);
-		Txt.put(key, RowView.W - 46, 16, 46, "F3", Paint.TEXT);
+		chip = new Shape();
+		addChild(chip);
+		key = Txt.strong(this, 13, TextFormatAlign.CENTER);
+	}
+
+	/** The key that opens and closes the menu. */
+	public function press(name:String) {
+		var w = 46.0;
+		if (name.length > 3) w += (name.length - 3) * 9;
+		chip.graphics.clear();
+		if (name != "") Paint.lens(chip.graphics, RowView.W - w, 11, w, 30, 15);
+		Txt.put(key, RowView.W - w, 16, w, name, Paint.TEXT);
 	}
 
 	/** One word: its shadow, its colors, then the light on the upper half of the letters. */
@@ -335,6 +345,10 @@ class Panel extends Sprite {
 		tabs.show(tab, jump);
 		top.show(path, count, text, hint);
 		listY = hint != null && hint != "" ? 232 : 186;
+	}
+
+	public function key(name:String) {
+		title.press(name == null ? "" : name);
 	}
 
 	/** See `Main.wf_rows`. */

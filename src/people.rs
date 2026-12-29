@@ -14,6 +14,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+use viper::commands::Args;
 use viper::{DamageType, Error, Flow, Game, Model, Ped, ScriptHandle};
 
 use crate::catalog;
@@ -120,8 +121,35 @@ pub fn name_of(model: Model) -> &'static str {
     }
 }
 
+/// Two of the game's commands, as Modmee's character editor calls them (GPL-3.0,
+/// https://github.com/Modmee/modmee-character-editor): (Handle, bool) keeps a body where it is,
+/// (Handle, bool, bool, bool) lets others walk into it.
+const FREEZE: u64 = 0x294E_68AB_8261_0485;
+const COLLIDE: u64 = 0xF6BA_C473_0990_7DF6;
+
+/// Keeps a body where it is and lets everybody walk through it, or gives it back to the game.
+fn set_apart(g: &Game<'_>, body: ScriptHandle, apart: bool) {
+    let freeze = || {
+        let mut a = Args::new();
+        a.handle(body).bool(apart);
+        // SAFETY: (Handle, bool), as above; the game ignores a handle of nobody.
+        unsafe { g.call_by_hash(FREEZE, &a, 0) }.is_some()
+    };
+    let collide = || {
+        let mut a = Args::new();
+        a.handle(body).bool(!apart).bool(!apart).bool(false);
+        // SAFETY: (Handle, bool, bool, bool), as above.
+        unsafe { g.call_by_hash(COLLIDE, &a, 0) }.is_some()
+    };
+    // Without anything to stand on it would fall, so it is held first and let go last.
+    let done = if apart { freeze() && collide() } else { collide() & freeze() };
+    if !done {
+        viper::log!("this game can't {} the main character's own body", if apart { "hold" } else { "let go of" });
+    }
+}
+
 /// Hides a body, or shows it again.
-fn hide(ped: &Ped<'_>, hidden: bool) {
+fn hide(g: &Game<'_>, ped: &Ped<'_>, hidden: bool) {
     let r = if hidden { ped.set_alpha(0) } else { ped.reset_alpha() };
     if let Err(e) = r {
         viper::log!("can't {} the main character: {e}", if hidden { "hide" } else { "show" });
@@ -132,6 +160,9 @@ fn hide(ped: &Ped<'_>, hidden: bool) {
     if hidden {
         let _ = ped.stand_still(None);
     }
+    if let Ok(body) = ped.entity().handle() {
+        set_apart(g, body, hidden);
+    }
 }
 
 /// The model the player has now.
@@ -140,7 +171,7 @@ pub fn model_now(g: &Game<'_>) -> Option<Model> {
 }
 
 /// The player's body.
-fn body_now(g: &Game<'_>) -> Option<ScriptHandle> {
+pub fn body_now(g: &Game<'_>) -> Option<ScriptHandle> {
     g.player().ok()?.entity().handle().ok()
 }
 
@@ -246,7 +277,7 @@ impl People {
             let mut s = self.0.borrow_mut();
             if let Some(h) = left {
                 if let Some(p) = g.ped_from_handle(h) {
-                    hide(&p, true);
+                    hide(g, &p, true);
                 }
                 s.aside.push(h);
             }
@@ -284,7 +315,7 @@ impl People {
             let old = self.0.borrow().aside.last().copied();
             let body = old.and_then(|h| g.ped_from_handle(h));
             if let Some(p) = &body {
-                hide(p, false);
+                hide(g, p, false);
             }
             match g.restore_player_model() {
                 Ok(()) => {
@@ -297,7 +328,7 @@ impl People {
                 Err(Error::NotFound) => {}
                 Err(e) => {
                     if let Some(p) = &body {
-                        hide(p, true);
+                        hide(g, p, true);
                     }
                     return Err(dress::reason(e));
                 }
@@ -448,10 +479,17 @@ impl People {
         let me = body_now(g);
         s.aside.retain(|h| match g.ped_from_handle(*h) {
             Some(p) if me == Some(*h) => {
-                hide(&p, false);
+                hide(g, &p, false);
                 false
             }
-            there => there.is_some(),
+            Some(p) => {
+                // The game shows it again now and then, like after a mission.
+                if p.alpha().is_ok_and(|a| a != 0) {
+                    hide(g, &p, true);
+                }
+                true
+            }
+            None => false,
         });
     }
 
@@ -462,7 +500,7 @@ impl People {
         s.job += 1;
         for h in core::mem::take(&mut s.aside) {
             if let Some(p) = g.ped_from_handle(h) {
-                hide(&p, false);
+                hide(g, &p, false);
             }
         }
         let me = body_now(g);

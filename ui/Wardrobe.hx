@@ -67,6 +67,12 @@ class Main extends Sprite {
 		return true;
 	}
 
+	/** The key that opens and closes the menu, for beside the name of the mod. */
+	@:keep public function wf_key(name:String):Bool {
+		panel.key(name);
+		return true;
+	}
+
 	/**
 	 * The top of the panel: which tab (from 0), where in it, "3 / 25", the text of the search, and
 	 * the invitation to type ("" on a page that can't be searched).
@@ -121,6 +127,7 @@ class Wardrobe {
 		var root:Dynamic = flash.Lib.current;
 		root.wf_size = m.wf_size;
 		root.wf_show = m.wf_show;
+		root.wf_key = m.wf_key;
 		root.wf_head = m.wf_head;
 		root.wf_rows = m.wf_rows;
 		root.wf_foot = m.wf_foot;

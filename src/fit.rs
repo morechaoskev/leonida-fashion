@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use viper::appearance::Item;
 
 use crate::catalog::Hides;
+use crate::dress::Part;
 use crate::layers::Mode;
 use crate::panel::Tone;
 use crate::shelves::{Shelf, Slot};
@@ -258,6 +259,15 @@ pub fn of_tattoos() -> Verdict {
 /// What a ready-made outfit does.
 pub fn of_outfit() -> Verdict {
     Verdict { tone: Tone::Plain, text: "Replaces all your clothes. Hair, skin and tattoos stay as they are.".to_string() }
+}
+
+/// What an outfit the player saved does.
+pub fn of_saved(part: Part) -> Verdict {
+    let text = match part {
+        Part::All => "Everything you had on when you saved it, with hair, makeup and tattoos.",
+        Part::Clothes => "Only the clothes and accessories. Your hair, makeup and tattoos stay.",
+    };
+    Verdict { tone: Tone::Plain, text: text.to_string() }
 }
 
 #[cfg(test)]

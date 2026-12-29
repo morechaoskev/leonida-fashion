@@ -7,6 +7,7 @@ A wardrobe menu for GTA VI on PC by **morechaoskev**, called Wardrobe Fashion up
 browse by brand, or turn into anyone in the game. It is one file and needs no other mod.
 
 **[Download the latest version](https://github.com/morechaoskev/leonida-fashion/releases/latest)** ·
+[Test version 0.7.0](https://github.com/morechaoskev/leonida-fashion/releases/tag/v0.7.0) ·
 [Mod page](https://gta6-mods.fr/en/wardrobe-fashion/) · [Full guide](docs/GUIDE.md) ·
 [What's new](CHANGELOG.md) · [Building from source](docs/BUILDING.md)
 
@@ -19,6 +20,7 @@ browse by brand, or turn into anyone in the game. It is one file and needs no ot
 - **Outfits.** Save all you have on and put it on again with one press.
 - **Your look stays.** Clothes, hair, beards and chains come back after loading, rides, missions and cutscenes.
 - **90 brands.** Each has its own page, and the search knows the real brand players see in it, like Nike for Eris.
+- **Anyone's look on Jason or Lucia.** Somebody else's face, body or whole look, while they stay themselves (in the 0.7.0 test version).
 - **Turn into anyone.** 2,432 people and 261 animals, until you change back.
 - **Body shape.** Sliders for weight, muscle and each part of the body.
 - **Tattoos of anyone.** All of one character's tattoos, or only some.
@@ -42,8 +44,9 @@ the mod knows; with another it does nothing and says so in its log.
 old name, delete that one: two copies never run at once, but the older file is of no use any more. Your saved
 looks and settings come along by themselves at the first start.
 
-**To use another key,** make a text file named `LeonidaFashion.toml` next to `LeonidaFashion.asi`, with
-these two lines, and put your key in place of F3:
+**To use another key,** choose one from F1 to F12 under **Settings → Menu key**. You can also set it before the
+first start: make a text file named `LeonidaFashion.toml` next to `LeonidaFashion.asi`, with these two lines, and
+put your key in place of F3. A key chosen in the menu goes before the one in this file.
 
 ```toml
 [keys]
@@ -91,8 +94,14 @@ Under the GPL (3.0 or later):
   loading NPC clothing sets, the steps for changing clothes and for becoming someone else, the names
   of the characters, the camera distances, and more controls for the shape of the body. That mod also has
   face sliders and presets.
-- [Modmee's Character Editor](https://github.com/Modmee/modmee-character-editor): which clothes the game puts on somebody in bed, and how to move the
-  camera on every frame.
+- [Modmee's Character Editor](https://github.com/Modmee/modmee-character-editor): which clothes the game puts on somebody in bed, how to move
+  the camera on every frame, that Jason and Lucia can wear the face of others, how to hide and hold a body, how
+  the points of a face are kept and how much higher Jason's sits, and how to tell the graphics card of a change
+  (`src/gpu.rs` is its `renderer_call.hpp` in Rust).
+- [Save Garage](https://github.com/NotHGM/save-garage) by NotHGM: what of somebody's look is better left out
+  when Jason or Lucia wear it.
+- [Lucia Morph](https://github.com/ssyst3mfr/lucia-morph): that a main character stays who they are with other
+  pieces on, and what the two are made of.
 - VIper's Better Outfit Layers: that the game lets a character wear several pieces of one kind.
 - [VIper](https://github.com/viper-community/viper): the framework the mod is written with and which is
   built into the file, how to find and hook the running game, the list of what NPCs wear, and how to build

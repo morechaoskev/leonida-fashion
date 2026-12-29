@@ -89,8 +89,8 @@ Black: Big pendant necklace". Typing a name finds the rest of what they wear, to
 ### My outfits
 
 **My outfits** on the first page saves everything you have on, tattoos and hair too, as Outfit 1, 2, 3 and
-so on. Open one to put it on, to save what you wear now over it, or to delete it. Each character has their
-own.
+so on. Scroll over one and you see it on your character. Open it to put on all of it or only the clothes, to
+give it a name, to save what you wear now over it, or to delete it. Each character has their own.
 
 **Recently worn** below it has the last pieces you put on, the newest first, also those you took off again.
 
@@ -185,8 +185,26 @@ A list shows at most 2,500 pieces; a search finds the rest.
 
 ## Characters
 
-2,432 people and 261 animals, with their own face, skin, tattoos and clothes. Enter turns you into
-one. Child characters are left out.
+2,432 people and 261 animals, with their own face, skin, tattoos and clothes. Child characters are left out.
+Enter opens somebody's page:
+
+- **Make Jason look like them** (or Lucia): their face, hair, body and clothes on Jason, who stays Jason in the
+  story, with his money, his voice and his way of moving.
+- **Only their face** or **Only their body**: the rest stays as it is.
+- **Which of their looks**: many people have several, often with another face.
+- **Play as them instead** turns you into that person altogether. With animals, Enter does that right away.
+
+What you took stays on after loading and after a restart, until you choose **Jason's own face**, **body** or both
+at the top of the page. Not everything fits everybody:
+
+- **From big people** you get the face and the hair. Their body is too big for the bones of Jason and Lucia.
+- **Between a man and a woman** only the face goes over. It moves to the height of the other body by itself;
+  **Height of the face** moves it a little more, up or down. The game has every face only once, so while Lucia has
+  a man's face, he has it too low himself if you meet him. For the same reason Jason and Lucia can't have each
+  other's.
+- If the game doesn't show a face, your own comes back by itself.
+
+When you play as somebody:
 
 - **Be Jason again** (or Lucia) is at the top of the page. Your own face and clothes come back.
 - **Their next outfit** goes through what the game dresses this character in.
@@ -222,7 +240,7 @@ three ways:
 
 With the first two, clothes you change in the game's own wardrobe or in a shop are replaced by the
 kept ones after the next loading. To keep them, open the menu and choose **Keep what I wear now**. Jason
-and Lucia's face and wounds are always the story's.
+and Lucia's face and wounds are always the story's, unless you gave them somebody else's face.
 
 If something is missing or looks wrong, **Repair my look now** loads and puts on everything again.
 **Put everything back** returns to what you wore before your first change. **Forget what is kept** stops
@@ -253,7 +271,7 @@ keeping both characters and clothes.
 | Armor & holsters | 217 | Body armor, holsters, loadouts |
 | Badges, patches & extras | 238 | Badges, patches, pins, aprons, towels |
 
-That is what version 0.6.1 lists for game version 1.0.2.1: about 50,000 pieces, with every color of a design
+That is what version 0.7.0 lists for game version 1.0.2.1: about 50,000 pieces, with every color of a design
 counted as one. 417 of them are for big bodies. The menu shows about 8,400 rows for Jason and as many for Lucia,
 because all colors of a design share one and the other body's clothes are hidden.
 
@@ -309,7 +327,8 @@ and Kodak Black's chain stayed on, the sliders and ready-made bodies changed his
 three characters and then had his own again, and a saved outfit came back whole: 37 of 37 pieces. Lucia tried
 on dresses. The game kept 60 pictures a second with the menu open. An early build of v0.6.1 passed a shorter
 test. **What came after that has only passed the automatic checks so far:** clothes that stay on after rides,
-missions and the wheel, the message while you carry loot, getting dressed out of bed, and the camera beside walls.
+missions and the wheel, the message while you carry loot, getting dressed out of bed, the camera beside walls, and
+everything new in v0.6.2 and v0.7.0, so also somebody else's look on Jason or Lucia.
 Earlier versions: v0.5.1 kept Lucia's underwear on, v0.5.0 also loaded from VISE's `plugins` folder and turned
 Jason into Lucia, and v0.4.1 kept six necklaces, two watches and a T-shirt under a hoodie on together. Other
 mods that dress or swap the player were not tried together with this one.

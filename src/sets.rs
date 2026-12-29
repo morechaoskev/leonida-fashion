@@ -288,6 +288,11 @@ pub fn release(worn: &[Ticket]) {
 
 /// The sets a model has: the outfits the game dresses it in.
 pub fn sets_of(model: Model) -> Vec<u32> {
+    looks_of(model).into_iter().map(|l| l.0).collect()
+}
+
+/// The same sets, each with the outfit it puts on.
+pub fn looks_of(model: Model) -> Vec<(u32, u32)> {
     if !supported() || !catalog::code_is(LIST_OF.0, &LIST_OF.1) {
         return Vec::new();
     }

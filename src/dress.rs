@@ -7,7 +7,8 @@
 //! looked after until the character wears it.
 //!
 //! The game leaves some of an outfit out when it puts it together, like the first of two necklaces.
-//! What keeps it from having all of it on is lifted until the clothes are on ([`crate::rules`]).
+//! What keeps it from having all of it on is lifted until the clothes are on, or until they are off
+//! again if they are of different kinds ([`crate::rules`]).
 //!
 //! The steps and their timing are from KucaMeow's Appearance Menu (GPL-3.0-or-later,
 //! https://github.com/viper-mods/mod-appearance-menu).
@@ -26,7 +27,7 @@ use crate::bed;
 use crate::bones;
 use crate::catalog;
 use crate::fast::{self, Ready};
-use crate::keeper;
+use crate::keeper::{self, Outfits};
 use crate::layers::Mode;
 use crate::names::capital;
 use crate::notice;
@@ -53,8 +54,16 @@ const STEP_MS: u64 = 50;
 const REST_MS: u64 = 500;
 /// How long the game's rules stay lifted at least: it may put the clothes together in the background.
 const LIFTED_MS: u64 = 1_500;
+/// How often it is looked whether somebody still has on together what the rules keep apart.
+const RULES_MS: u64 = 1_000;
 /// How often clothes that got lost are sent again, and how often the real ones are asked for.
 const TRIES: u8 = 5;
+/// The game can be too busy to take clothes: then they are offered again this often, for so long.
+const OFFER_MS: u64 = 250;
+const OFFERS_MS: u64 = 3_000;
+/// The game makes a look of up to [`catalog::QUEUE_MOST`] outfits, and lets go of the older ones once a new one is
+/// there. With so many waiting, another one would only be in the way.
+const CROWD: usize = catalog::QUEUE_MOST - 8;
 /// So many outfits before the last one are kept in mind.
 const EARLIER: usize = 8;
 /// How long the game may take to draw all of it. Something to look at goes sooner: until then the
@@ -77,7 +86,9 @@ const DOUBTS: u8 = 4;
 
 const UNSEEN: &str = "it doesn't show on your character";
 const CHANGING: &str = "the game is changing your clothes; try again in a moment";
-const REFUSED: &str = "the game won't change your clothes right now; put down what you carry and try again in a moment";
+const REFUSED: &str = "the game won't change your clothes right now; try again in a moment";
+const HANDS_FULL: &str = "the game won't change your clothes while you carry something; put it down and try again";
+const STUCK: &str = "the game is stuck with your clothes; loading your save makes it work again";
 const TOO_MUCH: &str = "your character wears about as much as the game can handle; take something off first";
 
 /// What didn't work, for the player to read: without a capital letter and a full stop.
@@ -90,6 +101,16 @@ pub enum Pick {
     Outfit(u32),
     /// All the tattoos somebody has on at once: who, and in which of their looks.
     Ink(u16, u16),
+    /// An outfit the player saved for this character, by its number.
+    Saved(u32, Part),
+}
+
+/// How much of a saved outfit goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    All,
+    /// Not the hair, the makeup and the tattoos.
+    Clothes,
 }
 
 /// How far trying something on is.
@@ -229,6 +250,7 @@ struct Hold {
 #[derive(Default)]
 struct State {
     wardrobe: Rc<Wardrobe>,
+    outfits: Outfits,
     /// Goes up with every change, so that a later one stops an earlier one.
     job: u64,
     /// The last change that is not only for looking at it.
@@ -263,6 +285,8 @@ struct State {
     rules: Rules,
     /// Until when they stay lifted at least.
     lifted_until: u64,
+    /// When to look next whether what stays lifted is still needed.
+    rules_at: u64,
     /// Two pieces that don't stay on together even so, the lower hash first.
     apart: BTreeSet<(u32, u32)>,
     /// The bones of an outfit can be counted.
@@ -372,6 +396,11 @@ fn in_their_styles(items: Vec<Item>, on: &[Item]) -> Vec<Item> {
     items.into_iter().map(held).collect()
 }
 
+/// Whether the game still has so many outfits of somebody to put together that another one has to wait.
+fn is_crowded(p: &Ped<'_>) -> bool {
+    fast::queue(p).is_some_and(|q| q.len() >= CROWD)
+}
+
 /// The clothes the character would look bare without, if the game didn't draw them.
 fn must_show(w: &Wardrobe, hash: u32) -> bool {
     if is_default_underwear(hash) {
@@ -416,6 +445,11 @@ impl Dresser {
         self.0.borrow_mut().wardrobe = w;
     }
 
+    /// Where the outfits are that the player saves.
+    pub fn set_outfits(&self, all: Outfits) {
+        self.0.borrow_mut().outfits = all;
+    }
+
     /// Whether more may be on than the game's rules allow, like several necklaces, if this version of
     /// the game lets the mod do it.
     pub fn set_adding(&self, on: bool) {
@@ -456,17 +490,6 @@ impl Dresser {
         self.change(g, For::Good, |s, worn, model| s.plan(worn, pick, mode, model, female))
     }
 
-    /// Changes into an outfit the player saved. The story may have changed a main character's face since.
-    pub fn load_saved(&self, g: &Game<'_>, items: Vec<Item>) -> Answer {
-        self.change(g, For::Good, |s, worn, _| {
-            let items = keeper::wanted(&s.wardrobe, &items, worn, is_lead(g));
-            match s.wardrobe.is_whole(&items, is_lead(g)) {
-                true => Ok((items, "Putting your outfit on".to_string())),
-                false => Err("there is not enough of a person in these clothes".to_string()),
-            }
-        })
-    }
-
     /// Takes pieces off.
     pub fn take_off(&self, g: &Game<'_>, hashes: &[u32]) -> Answer {
         self.change(g, For::Good, |s, worn, model| {
@@ -480,6 +503,14 @@ impl Dresser {
             };
             let items = items.ok_or("one piece of clothing has to stay on")?;
             Ok((items, "Taking it off".to_string()))
+        })
+    }
+
+    /// Dresses a main character in all of these, with another face or body among them.
+    pub fn disguise(&self, g: &Game<'_>, what: &str, items: Vec<Item>) -> Answer {
+        self.change(g, For::Good, |s, _, _| match s.wardrobe.is_whole(&items, is_lead(g)) {
+            true => Ok((items, what.to_string())),
+            false => Err("there is not enough of a person in this look".to_string()),
         })
     }
 
@@ -518,6 +549,13 @@ impl Dresser {
         if let Ok((who, _)) = subject(g) {
             self.0.borrow_mut().lack(who, items.into_iter());
         }
+    }
+
+    /// Whether the player carries something: loot on the back, or anything in their hands.
+    pub fn carries(&self, g: &Game<'_>) -> bool {
+        let Ok(me) = g.player() else { return false };
+        let has_bag = !fast::having(&me, |h| self.0.borrow().wardrobe.is_carried(h)).is_empty();
+        has_bag || me.entity().handle().is_ok_and(|who| fast::carries(g, who))
     }
 
     /// Whether the game refused to put the kept clothes on since the last call.
@@ -617,11 +655,11 @@ impl Dresser {
         model.is_ok_and(|m| self.0.borrow().before.iter().any(|b| b.0 == m))
     }
 
-    /// Back to what the player wore before the first change.
-    pub fn put_back(&self, g: &Game<'_>) -> Answer {
+    /// Back to what the player wore before the first change. `own` takes out what isn't theirs.
+    pub fn put_back(&self, g: &Game<'_>, own: impl Fn(Vec<Item>) -> Vec<Item>) -> Answer {
         let (_, model) = subject(g).map_err(reason)?;
         let before = self.0.borrow().before.iter().find(|b| b.0 == model).map(|b| b.1.clone());
-        let items = before.ok_or("nothing was changed")?;
+        let items = own(before.ok_or("nothing was changed")?);
         self.change(g, For::Own, |_, _, _| Ok((items, "Your own clothes".to_string())))
     }
 
@@ -878,8 +916,8 @@ impl Dresser {
 
     // --- Sending ----------------------------------------------------------------------------------
 
-    /// Has the game keep all of these clothes on together, whatever its rules say, until they are on.
-    /// Has to come before it starts to put them together.
+    /// Has the game keep all of these clothes on together, whatever its rules say, until they are on;
+    /// with two of different kinds, for as long as they are. Has to come before it starts to put them together.
     fn lift(&self, s: &mut State, g: &Game<'_>, items: &[Item]) {
         if !s.adds {
             return;
@@ -907,12 +945,20 @@ impl Dresser {
                 || s.busy.is_some()
                 || s.sent.is_some()
                 || s.trial.as_ref().is_some_and(|t| !fast::is_loaded(t.home));
-            if is_needed {
+            if is_needed || g.now_ms() < s.rules_at {
                 return Ok(Flow::Continue);
             }
-            s.rules.restore();
-            viper::log!("the game's rules are back");
-            Ok(Flow::Stop)
+            s.rules_at = g.now_ms() + RULES_MS;
+            // What is on can't always be told.
+            let worn = if s.adds { s.kinds_worn(g) } else { Some(Vec::new()) };
+            let Some(worn) = worn else { return Ok(Flow::Continue) };
+            let before = s.rules.count();
+            s.rules.keep(&worn);
+            let left = s.rules.count();
+            if left != before {
+                viper::log!("the game's rules are back, but for {left} on what is on together");
+            }
+            Ok(if left == 0 { Flow::Stop } else { Flow::Continue })
         });
     }
 
@@ -995,6 +1041,10 @@ impl Dresser {
         x.look_at = now + STEP_MS * 2;
         if outcome == Outcome::Behind {
             if now < x.at + SHOW_MS {
+                return true;
+            }
+            if x.tries > 0 && now < x.at + STREAM_MS && is_crowded(&p) {
+                x.look_at = now + REST_MS;
                 return true;
             }
             fast::log_difference(&on, &x.items);
@@ -1295,17 +1345,44 @@ impl Dresser {
                 return Err(TOO_MUCH.to_string());
             }
         }
+        self.offer(s, g, job, ready.outfit, g.now_ms() + OFFERS_MS)
+    }
+
+    /// Gives loaded clothes to the game until it takes them. It can be too busy for that for a moment.
+    fn offer(&self, s: &mut State, g: &Game<'_>, job: Job, outfit: Outfit, until: u64) -> Answer {
+        let Some(p) = g.ped_from_handle(job.who) else {
+            outfit.release(g);
+            return Err(reason(Error::EntityGone));
+        };
+        let is_last = g.now_ms() >= until;
         // Only if the list of what is drawn makes sense before the change does it say something
         // after it.
         let can_see = s.can_see(g, &job);
-        if !self.send(s, g, job.who, ready.outfit, job.items.clone(), Some(job.clone())) {
-            ready.outfit.release(g);
-            let Some(p) = g.ped_from_handle(job.who) else { return Err(reason(Error::EntityGone)) };
-            // They are still there: the game doesn't take clothes now, like while they carry loot.
-            let (on, drawn) = (s.on(g, &p, job.who).map_or(0, |on| on.len()), fast::drawn(&p).len());
-            viper::log!("{}: the game refused {} pieces; {on} on, {drawn} drawn, {:?} bones", job.what, job.items.len(), fast::bones());
+        let is_taken = (is_last || !is_crowded(&p)) && self.send(s, g, job.who, outfit, job.items.clone(), Some(job.clone()));
+        if !is_taken && !is_last {
+            s.make_room(&p);
+            s.busy = Some(job.clone());
+            self.later(
+                g,
+                &job.clone(),
+                OFFER_MS,
+                |_| false,
+                move |me, s, g, _| {
+                    if s.is_old(&job) {
+                        outfit.release(g);
+                        s.drop_sets(g);
+                        return Ok(());
+                    }
+                    s.busy = None;
+                    me.offer(s, g, job, outfit, until)
+                },
+            );
+            return Ok(());
+        }
+        if !is_taken {
+            outfit.release(g);
             s.refused |= job.is_for == For::Kept;
-            return Err(REFUSED.to_string());
+            return Err(s.why_refused(g, &p, &job).to_string());
         }
         s.busy = None;
         if job.is_for == For::Trial {
@@ -1527,6 +1604,34 @@ impl State {
         job.old.iter().filter(|i| drawn.contains(&i.hash)).count() >= 3
     }
 
+    /// The game makes a look of so many outfits and no more. It never gets done with one that has a bag of
+    /// loot in it, and then all that come after it wait.
+    fn make_room(&self, p: &Ped<'_>) {
+        if fast::queue(p).is_none_or(|q| q.len() < catalog::QUEUE_MOST) {
+            return;
+        }
+        for h in fast::having(p, |h| self.wardrobe.is_carried(h)) {
+            viper::log!("the game has no room for another outfit; taking {h:08X} off");
+            let _ = p.take_off(h);
+        }
+    }
+
+    /// The game doesn't take any clothes. Writes down how things are, and gives what to tell the player.
+    fn why_refused(&self, g: &Game<'_>, p: &Ped<'_>, job: &Job) -> &'static str {
+        let (on, drawn) = (self.on(g, p, job.who).map_or(0, |on| on.len()), fast::drawn(p).len());
+        let (what, n, bones) = (&job.what, job.items.len(), fast::bones());
+        viper::log!("{what}: the game refused {n} pieces; {on} on, {drawn} drawn, {bones:?} bones");
+        let (bags, holds, queue) = (fast::having(p, |h| self.wardrobe.is_carried(h)), fast::carries(g, job.who), fast::queue(p));
+        viper::log!("bags on: {bags:08X?}, something in the hands: {holds}, outfits waiting: {queue:?}");
+        if holds || !bags.is_empty() {
+            HANDS_FULL
+        } else if queue.is_some_and(|q| q.len() >= catalog::QUEUE_MOST) {
+            STUCK
+        } else {
+            REFUSED
+        }
+    }
+
     /// What somebody has on, if that can be told right now.
     fn on(&self, g: &Game<'_>, ped: &Ped<'_>, who: ScriptHandle) -> Option<Vec<Item>> {
         self.seen_on(g, ped, who).ok().filter(|items| !items.is_empty())
@@ -1546,6 +1651,8 @@ impl State {
                 on.push(Item { hash, variant });
             }
         }
+        // A bag of loot is the game's: it goes on over the clothes and comes off by itself.
+        on.retain(|i| !self.wardrobe.is_carried(i.hash));
         Ok(on)
     }
 
@@ -1553,6 +1660,17 @@ impl State {
     fn kind_of(&self, i: Item) -> Option<u32> {
         let own = self.wardrobe.find(i.hash).filter(|p| self.wardrobe.adds_up(p.hash))?.kind;
         Some(if self.knows_rules { rules::kind_of(i, own) } else { own })
+    }
+
+    /// The kinds of what the player has on, and of what is on everybody else the mod dressed. `None` if that can't
+    /// be told right now.
+    fn kinds_worn(&self, g: &Game<'_>) -> Option<Vec<Vec<u32>>> {
+        let me = g.player().ok()?;
+        let who = me.entity().handle().ok()?;
+        let mine = self.on(g, &me, who)?;
+        let others = self.dressed.iter().filter(|d| d.0 != who && g.ped_from_handle(d.0).is_some()).map(|d| &d.1);
+        let kinds = |items: &Vec<Item>| items.iter().filter_map(|i| self.kind_of(*i)).collect();
+        Some(core::iter::once(&mine).chain(others).map(kinds).collect())
     }
 
     /// The pieces that the game by itself has only one of at a time, two by two.
@@ -1621,6 +1739,19 @@ impl State {
                 (w.with_outfit(worn, o), o.label.clone())
             }
             Pick::Ink(who, look) => (w.with_tattoos(worn, who, look).ok_or_else(gone)?, format!("{}'s tattoos", NPCS[usize::from(who)].3)),
+            Pick::Saved(n, part) => {
+                let o = self.outfits.find(model, n).ok_or("this outfit was deleted")?;
+                let is_lead = LEADS.contains(&model.hash());
+                let items = match part {
+                    // The story may have changed a main character's face since.
+                    Part::All => keeper::wanted(w, &o.items, worn, is_lead),
+                    Part::Clothes => w.with_clothes(worn, &o.items),
+                };
+                if !w.is_whole(&items, is_lead) {
+                    return Err("there is not enough of a person in these clothes".to_string());
+                }
+                (items, o.title())
+            }
         };
         // Someone who already wears more can still swap things.
         if items.len() > worn.len() {

@@ -9,20 +9,22 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use viper::appearance::Item;
-use viper::menu::{Event, Menu, MenuHandler, Page, Row};
+use viper::menu::{Event, Input, Menu, MenuHandler, Page, Row};
 use viper::{Game, Result};
 use viper_rt::sys;
 
 use crate::designs::Tint;
-use crate::dress::{self, sentence, Answer, Phase, Pick};
+use crate::dress::{self, sentence, Answer, Part, Phase, Pick};
 use crate::fit::{self, Verdict};
 use crate::icons::{self, Icon};
+use crate::hotkey;
 use crate::inputs::{Inputs, Moves};
+use crate::keeper::Saved;
 use crate::layers::Mode;
 use crate::names::{capital, clip};
 use crate::notice;
 use crate::npcs::{NPCS, SECTIONS};
-use crate::pages::{self, Act, Entry, Now, Screen, Tab};
+use crate::pages::{self, Act, Entry, Now, Outline, Screen, Tab};
 use crate::panel::{Card, Head, Kind, Line, List, Shown, State, Tone, ROWS};
 use crate::people;
 use crate::search;
@@ -191,7 +193,9 @@ fn side_word(act: &Act) -> &'static str {
     match act {
         Act::Tint => "color",
         Act::BodyType => "body",
+        Act::GuiseLook(_) => "look",
         Act::Slide(_) => "less, more",
+        Act::FaceHeight => "lower, higher",
         _ => "",
     }
 }
@@ -210,14 +214,17 @@ fn keys(open: &Open, is_first: bool, light: Option<&Entry>, word: &str, is_on: b
         Act::Nothing => "",
         Act::Open(_) => "Open",
         Act::Piece(_) | Act::Ink(..) if is_on => "Take off",
-        Act::Piece(_) | Act::Style(..) | Act::Outfit(_) | Act::LoadOutfit(_) => "Put it on",
+        Act::Piece(_) | Act::Style(..) | Act::Outfit(_) | Act::LoadOutfit(..) => "Put it on",
         Act::Ink(..) => "Put them on",
         Act::TakeOff(_) => "Take off",
         Act::Become(_) => "Become",
+        Act::Guise(..) => "Take it",
+        Act::OwnLook(_) => "Give it back",
         Act::Turn(_) | Act::Layering | Act::ClothesOf | Act::KeepClothes => "Change",
+        Act::MenuKey(_) => "Use this key",
         Act::Tint => "Next color",
-        Act::BodyType => "Next",
-        Act::Slide(_) => "Middle",
+        Act::BodyType | Act::GuiseLook(_) => "Next",
+        Act::Slide(_) | Act::FaceHeight => "Middle",
         _ => "Do it",
     });
     if !enter.is_empty() {
@@ -321,6 +328,7 @@ impl Handler {
         let (dresser, people, keeper) = (app.dresser(), app.people(), app.keeper());
         let (model, kept) = (people::model_now(g), keeper.kept());
         let lead = people.lead(g, kept);
+        let person = self.open.last().and_then(|o| if let Screen::Person(who) = o.screen { Some(who) } else { None });
         let now = Now {
             worn: dresser.worn(g),
             female: dress::is_female(g),
@@ -333,13 +341,25 @@ impl Handler {
             lead,
             is_kept: lead.is_some_and(|l| kept[l].is_some() && kept[l] == model),
             outfits: people.outfits(g),
-            remembers: !keeper.is_empty(),
+            remembers: !keeper.is_empty() || lead.is_some_and(|l| app.guise().is_worn(l)),
             adds: dresser.is_adding(),
             plain: app.panel().is_broken(),
             recent: keeper.recent(),
-            saved: model.map_or_else(Vec::new, |m| keeper.saved(m).iter().map(|o| (o.0, o.1.len())).collect()),
+            saved: Vec::new(),
             body: Some(app.body().seen(g)),
+            key: app.key(),
+            guise: app.guise().seen(lead, person),
         };
+        let w = app.wardrobe();
+        let outline = |o: &Saved| Outline {
+            n: o.n,
+            title: o.title(),
+            is_named: o.name.is_some(),
+            pieces: o.items.len(),
+            is_on: w.is_look_on(&now.worn.items, &o.items, false),
+        };
+        let saved = model.map_or_else(Vec::new, |m| keeper.outfits().of(m).iter().map(outline).collect());
+        let now = Now { saved, ..now };
         if now != self.now {
             self.now = now;
             self.version += 1;
@@ -440,8 +460,15 @@ impl Handler {
         match self.light.as_ref()?.act {
             Act::Outfit(i) => Some(Pick::Outfit(i)),
             Act::Ink(who, look) => Some(Pick::Ink(who, look)),
+            Act::LoadOutfit(n, part) => Some(Pick::Saved(n, part)),
+            Act::Open(Screen::SavedOne(n) | Screen::Rename(n)) | Act::NameOutfit(n) | Act::DropOutfit(n) => Some(Pick::Saved(n, Part::All)),
             _ => None,
         }
+    }
+
+    /// An outfit saved for the character the player is.
+    fn saved(&self, n: u32) -> Option<Saved> {
+        self.app.keeper().outfits().find(self.now.model?, n)
     }
 
     /// The tattoos of one look of somebody.
@@ -455,6 +482,7 @@ impl Handler {
             Pick::Piece(i) => on.contains(&i),
             Pick::Outfit(i) => w.outfits.get(i as usize).is_some_and(|o| !o.items.is_empty() && o.items.iter().all(|i| on.contains(i))),
             Pick::Ink(who, look) => self.ink(w, who, look).iter().all(|h| on.iter().any(|i| i.hash == *h)),
+            Pick::Saved(n, part) => self.saved(n).is_some_and(|o| w.is_look_on(on, &o.items, part == Part::Clothes)),
         }
     }
 
@@ -491,6 +519,9 @@ impl Handler {
             Act::Nothing => {}
             Act::Open(screen) => {
                 let label = self.entry().map(|e| e.label.clone()).unwrap_or_default();
+                if let Screen::Person(who) = screen {
+                    self.now.guise = self.app.guise().seen(self.now.lead, Some(who));
+                }
                 let mut page = self.page(pages::target(&w, &self.now, screen), &title_of(&w, &screen, &label));
                 // The clothes come first; the color is one row up.
                 if self.open.last().and_then(|o| o.entries.first()).is_some_and(|e| e.act == Act::Tint) {
@@ -537,6 +568,9 @@ impl Handler {
                     people.turn_into(g, &dresser, model, kept)?;
                 }
             }
+            Act::Guise(who, what) => self.app.guise().borrow(g, &w, &dresser, who, what)?,
+            Act::GuiseLook(who) => self.app.guise().turn(who, true),
+            Act::OwnLook(what) => self.app.guise().give_back(g, &w, &dresser, what)?,
             Act::Yourself => keeper.yourself(g, &people, &dresser)?,
             Act::NextOutfit => people.next_outfit(g, &dresser)?,
             Act::Turn(which) => {
@@ -552,6 +586,13 @@ impl Handler {
             Act::Tint => self.turn_tint(true),
             Act::ClothesOf => self.app.change_settings(g, |s| s.clothes_of = settings::turn(&settings::CLOTHES_OF, s.clothes_of, true))?,
             Act::Layering => self.app.change_settings(g, |s| s.layering = settings::turn(&Mode::ALL, s.layering, true))?,
+            Act::MenuKey(key) => {
+                hotkey::choose(g, key)?;
+                self.app.set_key(key);
+                self.look(g);
+                self.version += 1;
+                dress::tell(g, &format!("{key} opens this menu now"));
+            }
             Act::KeepClothes => self.app.change_settings(g, |s| s.keep_clothes = settings::turn(&Keep::ALL, s.keep_clothes, true))?,
             Act::KeepNow => {
                 dresser.end_trial(g);
@@ -572,30 +613,47 @@ impl Handler {
                 if items.is_empty() {
                     return Err("your clothes are just changing; try again".to_string());
                 }
-                let n = keeper.save_outfit(g, model, n, items).map_err(dress::reason)?;
-                dress::tell(g, &format!("saved as Outfit {n}"));
+                let title = keeper.save_outfit(g, model, n, items).map_err(dress::reason)?;
+                dress::tell(g, &format!("saved as {title}"));
                 self.look(g);
                 self.version += 1;
             }
-            Act::LoadOutfit(n) => {
+            Act::LoadOutfit(n, part) => dresser.wear(g, Pick::Saved(n, part), mode)?,
+            Act::NameOutfit(n) => {
                 let model = self.now.model.ok_or("your character can't be told")?;
-                let found = keeper.saved(model).into_iter().find(|o| o.0 == n);
-                dresser.load_saved(g, found.ok_or("this outfit was deleted")?.1)?;
+                let typed = self.open.last().map(|o| o.search.clone()).unwrap_or_default();
+                let title = keeper.name_outfit(g, model, n, &typed).map_err(dress::reason)?.ok_or("this outfit was deleted")?;
+                self.back(menu);
+                // The page of the outfit goes by its name.
+                if let (Some(open), Some(page)) = (self.open.last_mut(), menu.page_mut()) {
+                    open.title = clip(&title, TITLE_MAX);
+                    page.title = open.title.clone();
+                }
+                self.look(g);
+                self.version += 1;
             }
             Act::DropOutfit(n) => {
                 let model = self.now.model.ok_or("your character can't be told")?;
                 keeper.delete_outfit(g, model, n).map_err(dress::reason)?;
+                self.back(menu);
                 self.look(g);
                 self.version += 1;
             }
             Act::Repair => dresser.repair(g)?,
-            Act::PutBack => dresser.put_back(g)?,
+            Act::PutBack => {
+                let (guise, lead) = (self.app.guise(), self.now.model.and_then(people::lead_of));
+                // Somebody else's face may have been on already then.
+                dresser.put_back(g, |items| lead.map_or_else(|| items.clone(), |l| guise.own(l, &items)))?;
+                guise.forget(g);
+            }
             Act::Forget => {
                 keeper.forget(g)?;
+                self.app.guise().forget(g);
                 dress::tell(g, "nothing is kept any more");
             }
             Act::BodyType => self.app.body().next_type(g, true),
             Act::Slide(i) => self.app.body().clear(g, i),
+            Act::FaceHeight => self.app.guise().raise(g, None),
             Act::OwnBody => self.app.body().reset(g),
             Act::Grab => {
                 if self.app.saving().is_none() {
@@ -619,6 +677,14 @@ impl Handler {
             }
         }
         Ok(())
+    }
+
+    /// Back to the page before this one.
+    fn back(&mut self, menu: &mut Menu) {
+        menu.input(Input::Back);
+        if let Some(page) = menu.page().map(|p| p.id) {
+            self.forget_left(page);
+        }
     }
 
     /// Takes pieces off. The highlighted one isn't tried on again right away.
@@ -714,6 +780,7 @@ impl Handler {
         let verdict = match pick {
             Pick::Outfit(_) => fit::of_outfit(),
             Pick::Ink(..) => fit::of_tattoos(),
+            Pick::Saved(_, part) => fit::of_saved(part),
             Pick::Piece(i) => {
                 let outlook = self.app.dresser().outlook(g, i, self.now.settings.layering);
                 match (outlook, w.find(i.hash)) {
@@ -730,12 +797,20 @@ impl Handler {
 
     fn card(&mut self, g: &Game<'_>, w: &Wardrobe) -> Card {
         let Some(act) = self.light.as_ref().map(|l| l.act.clone()) else { return Card::default() };
-        if let Act::Become(i) = act {
+        let who = match &act {
+            Act::Become(i) | Act::Open(Screen::Person(i)) | Act::Guise(i, _) | Act::GuiseLook(i) => Some(*i),
+            _ => None,
+        };
+        if let Some(i) = who {
             let (_, raw, section, label) = NPCS[usize::from(i)];
             let model = Some(people::model_of(i));
+            let is_look = matches!(act, Act::Guise(..) | Act::GuiseLook(_));
             let (state, fit) = match (self.now.coming == model, self.now.model == model) {
                 (true, _) => (State::Loading, "Just a moment."),
                 (_, true) => (State::Nothing, "This is you now."),
+                _ if self.now.guise.coming.is_some_and(|c| c.0 == i) => (State::Loading, "Just a moment."),
+                _ if is_look => (State::Nothing, "It stays on after loading, until you give it back."),
+                _ if matches!(act, Act::Open(_)) => (State::Nothing, "Take their face, their body or their whole look, or play as them."),
                 _ if people::is_animal(i) => (State::Nothing, "Animals can't wear clothes, drive or shoot."),
                 _ if self.now.settings.keep_character => {
                     (State::Nothing, "You stay this character, also after loading, until you go back.")
@@ -769,6 +844,16 @@ impl Handler {
                 Card {
                     title: o.label.clone(),
                     place: "Complete outfits".to_string(),
+                    icon: Icon::Art("hanger", 1),
+                    style: format!("{} pieces", o.items.len()),
+                    ..Card::default()
+                }
+            }
+            (None, Pick::Saved(n, _)) => {
+                let Some(o) = self.saved(n) else { return Card::default() };
+                Card {
+                    title: o.title(),
+                    place: "My outfits".to_string(),
                     icon: Icon::Art("hanger", 1),
                     style: format!("{} pieces", o.items.len()),
                     ..Card::default()
@@ -859,6 +944,7 @@ impl Handler {
             card,
             view: film.map_or("", |v| v.name).to_string(),
             how: how.to_string(),
+            key: self.now.key.clone(),
         }
     }
 
@@ -950,6 +1036,16 @@ impl MenuHandler for Handler {
                         match l.act {
                             Act::Slide(i) => body.turn(g, i, right),
                             _ => body.next_type(g, right),
+                        }
+                        self.look(g);
+                    }
+                    (Some(l), _) if l.act == Act::FaceHeight => {
+                        self.app.guise().raise(g, Some(right));
+                        self.look(g);
+                    }
+                    (Some(l), _) if matches!(l.act, Act::GuiseLook(_)) => {
+                        if let Act::GuiseLook(who) = l.act {
+                            self.app.guise().turn(who, right);
                         }
                         self.look(g);
                     }

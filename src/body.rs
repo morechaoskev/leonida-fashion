@@ -492,6 +492,15 @@ pub struct Body(Rc<RefCell<State>>);
 const BODY: &str = "body.";
 const OWN: &str = "own.";
 
+fn key_of(start: &str, model: Model) -> String {
+    format!("{start}{:016X}", model.hash())
+}
+
+/// Whose it is, by what the store gives of such a key: the start that it looked for is left out.
+fn whose(key: &str) -> Option<Model> {
+    u64::from_str_radix(key, 16).ok().map(Model::from_hash)
+}
+
 impl State {
     fn shape(&self, model: Model) -> Shape {
         self.shapes.iter().find(|s| s.0 == model).map_or_else(Shape::default, |s| s.1)
@@ -546,7 +555,7 @@ impl State {
                     return;
                 }
                 let own = read_own(&write_own(&own));
-                let _ = g.store().set(&format!("{OWN}{:016X}", model.hash()), write_own(&own));
+                let _ = g.store().set(&key_of(OWN, model), write_own(&own));
                 viper::log!("the own body of {}: {} controls, {}", people::name_of(model), own.len(), write_own(&own));
                 self.own.push((model, own));
                 self.own.len() - 1
@@ -587,7 +596,7 @@ impl State {
 
     fn save(&mut self, g: &Game<'_>, model: Model) {
         let (shape, store) = (self.shape(model), g.store());
-        let key = format!("{BODY}{:016X}", model.hash());
+        let key = key_of(BODY, model);
         if shape.is_own() {
             store.remove(&key);
         } else {
@@ -601,10 +610,9 @@ impl Body {
     /// Reads what was kept. Call it once, when the player is in the game.
     pub fn start(&self, g: &Game<'_>) {
         let store = g.store();
-        let of = |key: &str, start: &str| u64::from_str_radix(key.strip_prefix(start)?, 16).ok().map(Model::from_hash);
         let mut s = self.0.borrow_mut();
-        s.shapes = store.with_prefix(BODY).iter().filter_map(|(k, v)| Some((of(k, BODY)?, Shape::read(v)))).filter(|s| !s.1.is_own()).collect();
-        s.own = store.with_prefix(OWN).iter().filter_map(|(k, v)| Some((of(k, OWN)?, read_own(v)))).filter(|o| !o.1.is_empty()).collect();
+        s.shapes = store.with_prefix(BODY).iter().filter_map(|(k, v)| Some((whose(k)?, Shape::read(v)))).filter(|s| !s.1.is_own()).collect();
+        s.own = store.with_prefix(OWN).iter().filter_map(|(k, v)| Some((whose(k)?, read_own(v)))).filter(|o| !o.1.is_empty()).collect();
         if keeper::BODY.has_failed(g) && !s.shapes.is_empty() {
             s.waits = true;
             dress::tell(g, "the game closed when your body was shaped, so it is as before now. It is back once you move a slider");
@@ -733,6 +741,16 @@ mod tests {
         assert!(Shape::read("").is_own());
         let own = BTreeMap::from([(0x377B_0101, 0.123_456_7), (0x48F9_0678, -0.25)]);
         assert_eq!(read_own(&write_own(&own)), own);
+    }
+
+    /// Until 0.6.1 no body was in shape again after the game had been closed.
+    #[test]
+    fn a_body_is_found_again_after_a_restart() {
+        let who = Model::from_hash(0xFBF1_DAE4_1545_B75D);
+        for start in [BODY, OWN] {
+            // What `Store::with_prefix` gives of it.
+            assert_eq!(whose(key_of(start, who).strip_prefix(start).unwrap()), Some(who));
+        }
     }
 
     #[test]

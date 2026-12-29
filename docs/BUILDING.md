@@ -32,7 +32,9 @@ VIper instead: `target/x86_64-pc-windows-msvc/release/viper_wardrobe_fashion.dll
 | `src/notice.rs` | messages in the menu |
 | `src/lab.rs`, `src/snapshot.rs`, `src/survey.rs` | only for tests in the game (`--features watch`); not in the file you install |
 | `src/people.rs`, `src/npcs.rs` | turns the player into someone else; the list of characters |
-| `src/keeper.rs`, `src/settings.rs` | what is kept, and the settings |
+| `src/guise.rs` | puts somebody else's face, body or look on Jason or Lucia |
+| `src/lift.rs`, `src/gpu.rs` | bring a man's face to the height of Lucia's, or a woman's to Jason's, and tell the graphics card |
+| `src/keeper.rs`, `src/settings.rs`, `src/hotkey.rs` | what is kept, the settings, and the menu's key |
 | `src/camera.rs`, `src/views.rs`, `src/inputs.rs` | the camera, its views, and its keys |
 | `src/smooth.rs` | moves the camera on every frame the game draws |
 | `src/standalone.rs` | starts the mod without VIper; only in `LeonidaFashion.asi` |

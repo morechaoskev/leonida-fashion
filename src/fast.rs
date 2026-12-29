@@ -107,12 +107,41 @@ pub fn sees_all() -> bool {
     catalog::code_is(LOOK_OF.0, &LOOK_OF.1)
 }
 
-/// Every piece a ped has on, each with its style if that can be told.
-fn look(ped: &Ped<'_>) -> Option<Vec<(u32, Option<u32>)>> {
+/// Where a ped's look is.
+fn look_of(ped: &Ped<'_>) -> Option<usize> {
     let id = catalog::number(ped.entity().address() + PED_LOOK).filter(|id| *id != 0 && sees_all())? as u32;
     // SAFETY: the function's first bytes were checked; it only looks the id up.
     let f: extern "C" fn(u32) -> usize = unsafe { core::mem::transmute(game_addr(LOOK_OF.0)) };
-    catalog::all_on(f(id))
+    Some(f(id)).filter(|at| *at != 0)
+}
+
+/// Every piece a ped has on, each with its style if that can be told.
+fn look(ped: &Ped<'_>) -> Option<Vec<(u32, Option<u32>)>> {
+    catalog::all_on(look_of(ped)?)
+}
+
+/// The pieces a ped has on for which `is` holds.
+pub fn having(ped: &Ped<'_>, is: impl Fn(u32) -> bool) -> Vec<u32> {
+    look(ped).unwrap_or_default().into_iter().map(|p| p.0).filter(|h| is(*h)).collect()
+}
+
+/// The outfits the game makes a ped's look of right now, by their sort. It takes no other one once there are
+/// [`catalog::QUEUE_MOST`]. `None` if that can't be told.
+pub fn queue(ped: &Ped<'_>) -> Option<Vec<Option<u8>>> {
+    catalog::queue(look_of(ped)?)
+}
+
+/// `Entity (Ped)`: the first thing somebody carries. VISE's list of the game's commands
+/// (https://github.com/letilav0/VISE) has this as its likely name.
+const CARRIES: u64 = 0xB0D3_D669_27F9_32D5;
+
+/// Whether somebody has something in their hands, like a bag of loot.
+pub fn carries(g: &Game<'_>, ped: ScriptHandle) -> bool {
+    let mut a = Args::new();
+    a.handle(ped);
+    // SAFETY: (Handle ped) -> Handle, as its code reads them.
+    let what = unsafe { g.call_by_hash(CARRIES, &a, 2) }.map(|r| r.handle());
+    what.is_some_and(|h| g.entity_from_handle(h).is_ok())
 }
 
 /// Everything a ped has on, and the pieces the game draws on it, for [`crate::dress::watch`].
@@ -232,6 +261,27 @@ pub fn drawn(ped: &Ped<'_>) -> Vec<u32> {
     }
     let m = catalog::Reader::default();
     pieces_drawn(&m, ped.entity().address(), game_addr(cmd::DWD_STORE)).unwrap_or_default()
+}
+
+/// The models of a piece somebody has on: near, further away and far, as far as they are loaded.
+pub fn drawables_of<M: Mem>(m: &M, ped: usize, piece: u32, store: usize) -> Vec<usize> {
+    let mut found: Vec<usize> = Vec::new();
+    let Some(handler) = m.ptr(ped + drawing::HANDLER) else { return found };
+    for set in drawing::SETS.iter().filter_map(|o| m.ptr(handler + o)) {
+        let n = m.u32(set + drawing::COUNT).map_or(0, |n| (n as usize).min(drawing::MOST));
+        let (Some(pieces), Some(shapes)) = (m.ptr(set + drawing::PIECES), m.ptr(set + drawing::SHAPES)) else { continue };
+        let is_it = |i: &usize| m.u32(pieces + drawing::PIECE_SIZE * i + drawing::PIECE_HASH) == Some(piece);
+        for i in (0..n).filter(is_it) {
+            let shown = drawing::SHAPE.iter().filter_map(|o| m.ptr(shapes + drawing::SHAPE_SIZE * i + o));
+            let loaded = drawing::SLOTS.iter().filter_map(|o| m.u32(pieces + drawing::PIECE_SIZE * i + o)).map(|slot| resolve_slot(m, store, slot).drawable);
+            for d in shown.chain(loaded).filter(|d| *d != 0) {
+                if !found.contains(&d) {
+                    found.push(d);
+                }
+            }
+        }
+    }
+    found
 }
 
 fn pieces_drawn<M: Mem>(m: &M, ped: usize, store: usize) -> Option<Vec<u32>> {

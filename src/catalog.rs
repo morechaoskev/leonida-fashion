@@ -203,6 +203,7 @@ pub struct Raw {
     /// The 3D model of its default variant, 0 if that isn't known.
     pub model: u64,
     /// What its print or pattern is taken from, 0 for a plain color.
+    #[cfg_attr(not(feature = "watch"), allow(dead_code))]
     pub print: u32,
 }
 
@@ -642,18 +643,19 @@ pub fn code_sum<const N: usize>(rva: u32) -> Option<u64> {
     Some(code.iter().fold(0xCBF2_9CE4_8422_2325, |sum, b| (sum ^ *b as u64).wrapping_mul(0x0100_0000_01B3)))
 }
 
-/// The sets of one model that the game uses, from its list at `at`. Of somebody the game never sends out
-/// on the street it uses none; then all of them count, because their clothes load just the same.
-pub fn set_list(at: usize) -> Vec<u32> {
+/// The sets of one model that the game uses, from its list at `at`, each with the outfit it puts on. Of
+/// somebody the game never sends out on the street it uses none; then all of them count, because their
+/// clothes load just the same.
+pub fn set_list(at: usize) -> Vec<(u32, u32)> {
     const SIZE: usize = 0x20;
     const USED: usize = 0x18;
     let mut m = Mem::default();
     let n = m.get::<u32>(at + 4).filter(|_| at != 0).unwrap_or(0) as usize;
     let Some(p) = m.get::<usize>(at + 8).filter(|_| n <= 4096) else { return Vec::new() };
-    let all = (0..n).map_while(|i| Some((m.get::<u32>(p + i * SIZE)?, m.get::<u8>(p + i * SIZE + USED)? != 0)));
-    let all: Vec<(u32, bool)> = all.filter(|s| s.0 != 0).collect();
+    let all = (0..n).map_while(|i| Some((m.get::<[u32; 2]>(p + i * SIZE)?, m.get::<u8>(p + i * SIZE + USED)? != 0)));
+    let all: Vec<([u32; 2], bool)> = all.filter(|s| s.0[0] != 0).collect();
     let is_used = all.iter().any(|s| s.1);
-    all.into_iter().filter(|s| s.1 || !is_used).map(|s| s.0).collect()
+    all.into_iter().filter(|s| s.1 || !is_used).map(|([set, outfit], _)| (set, outfit)).collect()
 }
 
 /// A number in the game's memory, if there is any at that place.
@@ -719,6 +721,22 @@ pub fn all_on(at: usize) -> Option<Vec<(u32, Option<u32>)>> {
     (0..n).map(&mut piece).collect()
 }
 
+/// Where a ped's look counts the outfits it is made of, and where they are. The game takes no more once there are
+/// [`QUEUE_MOST`].
+const LOOK_QUEUE: usize = 0x154;
+const LOOK_QUEUED: usize = 0x158;
+pub const QUEUE_MOST: usize = 24;
+/// Of each, what sort it is, in the low four bits: 1 is a single piece that the game put on top.
+const QUEUED_SORT: usize = 0x3E8;
+
+/// The sorts of the outfits a ped's look is made of, `None` for one that can't be read.
+pub fn queue(at: usize) -> Option<Vec<Option<u8>>> {
+    let mut m = Mem::default();
+    let n = m.get::<u32>(at + LOOK_QUEUE).filter(|n| at != 0 && *n as usize <= QUEUE_MOST * 2)? as usize;
+    let list: usize = m.get(at + LOOK_QUEUED)?;
+    Some((0..n).map(|i| m.get::<usize>(list + i * 8).and_then(|one| m.get::<u8>(one + QUEUED_SORT)).map(|s| s & 0xF)).collect())
+}
+
 /// Style record: what is drawn, and the parts of the body that are left out under it.
 const VARIANT_MODEL: usize = 0x08;
 const VARIANT_HIDES: usize = 0x60;
@@ -752,6 +770,61 @@ fn record(m: &mut Mem, hash: u32) -> Option<usize> {
         }
     }
     None
+}
+
+/// What kind of piece each of these is; `None` for one the game doesn't list now.
+pub fn kinds_of(hashes: &[u32]) -> Vec<Option<u32>> {
+    let mut m = Mem::default();
+    if !is_known(&mut m) {
+        return hashes.iter().map(|_| None).collect();
+    }
+    let mut kind = |hash: &u32| {
+        let rec = record(&mut m, *hash)?;
+        Some(kind_of(&mut m, &record, rec)).filter(|k| *k != 0)
+    };
+    hashes.iter().map(&mut kind).collect()
+}
+
+/// The model each of these pieces has in its style; `None` for one that has none, or isn't there now.
+pub fn models_of(items: &[[u32; 2]]) -> Vec<Option<u64>> {
+    let mut m = Mem::default();
+    if !is_known(&mut m) {
+        return items.iter().map(|_| None).collect();
+    }
+    let mut model_of = |i: &[u32; 2]| {
+        let rec = record(&mut m, i[0])?;
+        model(&mut m, &record, rec, i[1])
+    };
+    items.iter().map(&mut model_of).collect()
+}
+
+/// How deep outfits can be in each other.
+const NESTED: usize = 4;
+
+/// The pieces of an outfit the game lists now, each with its style. An outfit can be made of others.
+pub fn outfit(hash: u32) -> Option<Vec<[u32; 2]>> {
+    let mut m = Mem::default();
+    if !is_known(&mut m) {
+        return None;
+    }
+    let all = table(&mut m, OUTFITS, OUTFIT_SIZE)?;
+    let mut items = Vec::new();
+    unfold(&mut m, &all, hash, NESTED, &mut items)?;
+    Some(items)
+}
+
+/// Adds what is in an outfit to `items`; `None` if the game doesn't list it.
+fn unfold(m: &mut Mem, all: &BTreeMap<u32, usize>, hash: u32, deep: usize, items: &mut Vec<[u32; 2]>) -> Option<()> {
+    let rec = *all.get(&hash)?;
+    let n = m.get::<u32>(rec + OUTFIT_COUNT).filter(|n| *n <= 128)? as usize;
+    let list: usize = m.get(rec + OUTFIT_ITEMS)?;
+    for i in 0..n {
+        let item: [u32; 2] = m.get(list + 8 * i)?;
+        if deep == 0 || unfold(m, all, item[0], deep - 1, items).is_none() {
+            items.push(item);
+        }
+    }
+    Some(())
 }
 
 /// What a style of a piece leaves out of the body; `None` if there is nothing to draw for it. Found

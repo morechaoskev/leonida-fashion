@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.7.0
+
+- **Somebody else's look on Jason or Lucia.** Open anyone under **Characters** and choose **Make Jason look like
+  them**, **Only their face** or **Only their body**. Jason stays Jason and Lucia stays Lucia: the story, the
+  money, the voice and the way they move are still theirs. **Play as them instead** turns you into that person
+  altogether, like before.
+- **A man's face on Lucia, a woman's on Jason.** The face moves to the height of the body by itself, and **Height
+  of the face** moves it a little up or down. The hair and the body stay their own, because the rest is made for
+  other bones. While Lucia has somebody's face, that person has it too low himself if you meet him.
+- **Which of their looks:** many people have several, often with another face.
+- **It stays on** after loading and after a restart, until you choose **Jason's own face**, body or both.
+- Everything from v0.6.2 is in here too; that version was never out on its own.
+
+## v0.6.2
+
+- **Your saved outfits and body shapes are back after a restart.** v0.6.1 saved them but didn't find them again
+  once the game had been closed. They are still in the mod's folder, and this version shows them again. Only if you
+  saved a new outfit after such a restart, it took the place of the old one with the same number.
+- **Name your outfits.** Open one in **My outfits** and choose **Rename it**.
+- **Put on only the clothes** of an outfit: your hair, makeup and tattoos stay as they are.
+- **Your outfits show on you while you scroll,** like everything else in the wardrobe.
+- **Menu key** in the settings: F1 to F12, for when another mod uses F3 too. With VIper, its Key Bindings tab does
+  that.
+- **Bags of loot:** after a ride with one in your hands the menu could stop changing anything. The mod leaves bags
+  and parachutes to the game now, and waits until your hands are free.
+- **No more invisible tops** after you put on glasses or a hat from the wheel.
+
 ## v0.6.1
 
 - **Your clothes stay on in cars, on missions and at the wheel.** When the game takes your clothes off after a

@@ -31,7 +31,7 @@ use crate::tattoos::{self, Inked};
 use crate::words;
 
 /// Bare body parts some ready-made outfits have; the wardrobe never lists or wears them.
-const NAKED: [u32; 7] = [0x2A7A_13A4, 0xC8BC_4E01, 0x560B_FB65, 0xDC6B_933B, 0x8C8F_5410, 0xCEAA_17C8, 0x0458_B227];
+pub const NAKED: [u32; 7] = [0x2A7A_13A4, 0xC8BC_4E01, 0x560B_FB65, 0xDC6B_933B, 0x8C8F_5410, 0xCEAA_17C8, 0x0458_B227];
 /// The page of pieces nothing is known about, next to pages that say something.
 const OTHERS: &str = "Others";
 /// The color of all skin; the wardrobe has it on a page of its own.
@@ -562,6 +562,9 @@ fn first_place(place: usize) -> usize {
 /// The bags and phone cases the game keeps for loot. It never draws any of them on somebody (tried with all
 /// twelve bags), so the menu leaves them out.
 const LOOT: &str = "Stash bags";
+/// The kinds of what the game hangs on a character by itself and takes off again: the bag they carry loot in, and
+/// a parachute.
+pub const CARRIED: [u32; 2] = [0x9EE0_C21A, 0x5138_5A91];
 /// Pieces of the game's list that it never draws on anybody: the third of the three-strap high tops (tried twice).
 const NEVER_DRAWN: [u32; 1] = [0x1CE01697];
 
@@ -1286,6 +1289,13 @@ impl Wardrobe {
         (p.body || from_the_wheel).then_some(true)
     }
 
+    /// Whether the game hangs it on whoever carries it: a bag of loot or a parachute. That is not a part of what
+    /// they wear, and an outfit with one in it is never done: the game doesn't draw it. The covers for phones are
+    /// of the same kind as the bags.
+    pub fn is_carried(&self, hash: u32) -> bool {
+        self.find(hash).is_some_and(|p| CARRIED.contains(&p.kind) && !p.raw.starts_with("PHONE"))
+    }
+
     /// Whether a second one of its kind can go on next to it: clothes, jewelry and tattoos.
     pub fn adds_up(&self, hash: u32) -> bool {
         self.find(hash).is_some_and(|p| p.place.is_some() && (!p.body || p.slot() == Some(Slot::Many)))
@@ -1389,6 +1399,12 @@ impl Wardrobe {
         self.find(hash).is_some_and(|p| p.place.is_some() && !p.body)
     }
 
+    /// Whether a kind is something to wear on the body, not only a watch or a tattoo.
+    pub fn is_garment(&self, kind: u32) -> bool {
+        let shelf = kinds::find(kind).map(|k| kinds::PLACES[k.1].0);
+        matches!(shelf, Some(Shelf::Tops | Shelf::Outerwear | Shelf::Bottoms | Shelf::Dresses | Shelf::Underwear))
+    }
+
     /// `worn` changed into a ready-made outfit: all other clothes go, the body stays. Hair or makeup
     /// the outfit has takes the place of the same kind.
     pub fn with_outfit(&self, worn: &[Item], outfit: &Outfit) -> Vec<Item> {
@@ -1404,6 +1420,25 @@ impl Wardrobe {
         out.retain(|i| !outfit.items.iter().any(|o| o.hash == i.hash));
         out.extend_from_slice(&outfit.items);
         out
+    }
+
+    /// `worn` with the clothes and accessories of a saved outfit in place of its own. Skin, hair, makeup and tattoos
+    /// stay as they are.
+    pub fn with_clothes(&self, worn: &[Item], look: &[Item]) -> Vec<Item> {
+        let is_clothing = |i: &&Item| self.is_clothing(i.hash);
+        worn.iter().filter(|i| !is_clothing(i)).chain(look.iter().filter(is_clothing)).copied().collect()
+    }
+
+    /// Whether somebody has just this outfit on, or just its clothes. What the menu doesn't have doesn't count, and
+    /// neither does the underwear that comes and goes by itself.
+    pub fn is_look_on(&self, worn: &[Item], look: &[Item], only_clothes: bool) -> bool {
+        let counts = |i: &&Item| {
+            let is_in = if only_clothes { self.is_clothing(i.hash) } else { self.is_listed(i.hash) };
+            is_in && !is_default_underwear(i.hash) && !self.is_carried(i.hash)
+        };
+        let on: Vec<&Item> = worn.iter().filter(counts).collect();
+        let mut want = look.iter().filter(counts).peekable();
+        want.peek().is_some() && look.iter().filter(counts).count() == on.len() && want.all(|i| on.contains(&i))
     }
 
     /// Somebody's tattoos.
@@ -1627,7 +1662,7 @@ pub mod tests {
 
     pub const HAIR: u32 = 1;
     const SKIN: u32 = 2;
-    const TEE: u32 = 3;
+    pub const TEE: u32 = 3;
     const TEE2: u32 = 4;
     const JACKET: u32 = 5;
     const PANTS: u32 = 6;
@@ -1673,6 +1708,28 @@ pub mod tests {
         ]);
         let found = Found { pieces, outfits, style_names: BTreeMap::from([(TEE + 100, String::from("POLO_RED"))]) };
         build(found, Index::default(), |hash| (hash == SHOES).then(|| String::from("Vice Runners")))
+    }
+
+    pub const BAG: u32 = 90;
+    pub const CHUTE: u32 = 91;
+    pub const COVER: u32 = 92;
+
+    /// A T-shirt, what the game hangs on somebody who carries it, and the cover of a phone.
+    pub fn with_loot() -> Wardrobe {
+        let pieces = Vec::from([
+            raw(TEE, "", kind("T-shirts"), false),
+            raw(BAG, "", CARRIED[0], false),
+            raw(CHUTE, "", CARRIED[1], false),
+            raw(COVER, "PHONE_MOD_CASE_M_DEFAULT", CARRIED[0], false),
+        ]);
+        build(Found { pieces, ..Default::default() }, Index::default(), |_| None)
+    }
+
+    #[test]
+    fn loot_is_told_from_clothes_and_covers_for_phones() {
+        let w = with_loot();
+        assert_eq!([BAG, CHUTE, COVER, TEE, 12345].map(|h| w.is_carried(h)), [true, true, false, false, false]);
+        assert_eq!([BAG, CHUTE, TEE].map(|h| w.is_listed(h)), [false, false, true]);
     }
 
     fn worn(hashes: &[u32]) -> Vec<Item> {
@@ -2281,6 +2338,19 @@ pub mod tests {
         assert_eq!(w.outfits[0].who, Who::Man);
         assert_eq!(w.outfits_for(Limit { female: Some(true), ..Limit::NONE }, &[]), [1]);
         assert_eq!(w.outfits_for(Limit::NONE, &search::words("BEACH outfit")), [1]);
+    }
+
+    #[test]
+    fn only_the_clothes_of_a_saved_outfit_go_on() {
+        let w = small();
+        let (on, look) = (worn(&[HAIR, SKIN, TEE, SHOES]), worn(&[HAIR2, SKIN, INK, JACKET, PANTS]));
+        let dressed = w.with_clothes(&on, &look);
+        assert_eq!(hashes(&dressed), [HAIR, SKIN, JACKET, PANTS]);
+        assert!(w.is_look_on(&dressed, &look, true) && !w.is_look_on(&dressed, &look, false));
+        assert!(w.is_look_on(&look, &look, false) && !w.is_look_on(&on, &look, true));
+        // One more on is another outfit, and nothing at all is none.
+        assert!(!w.is_look_on(&worn(&[HAIR, SKIN, JACKET, PANTS, HAT]), &look, true));
+        assert!(!w.is_look_on(&on, &[], true) && !w.is_look_on(&[], &[], false));
     }
 
     #[test]

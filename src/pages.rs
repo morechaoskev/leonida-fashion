@@ -13,9 +13,12 @@ use viper::Model;
 use crate::body::{self, Area};
 use crate::brands::{BRANDS, GROUPS};
 use crate::designs::Tint;
-use crate::dress::{self, Worn};
+use crate::dress::{self, Part, Worn};
 use crate::dump;
+use crate::guise::{self, What};
+use crate::hotkey;
 use crate::icons::{self, Icon};
+use crate::keeper;
 use crate::layers::Mode;
 use crate::names::{clip, count};
 use crate::npcs::{NPCS, SECTIONS};
@@ -47,10 +50,16 @@ mod icon {
     pub const ALL: Icon = Icon::Art("bags", 6);
     pub const OUTFIT: Icon = Icon::Art("hanger", 1);
     pub const OFF: Icon = Icon::Art("scissors", 8);
+    pub const CLOTHES: Icon = Icon::Art("tee", 4);
+    pub const NAME: Icon = Icon::Art("pen", 5);
+    pub const KEY: Icon = Icon::Art("keyboard", 6);
     pub const BACK: Icon = Icon::Art("hanger", 3);
     pub const INFO: Icon = Icon::Art("question", 6);
     pub const WARNING: Icon = Icon::Art("broken", 8);
     pub const REPAIR: Icon = Icon::Art("wrench", 6);
+    pub const FACE: Icon = Icon::Art("mirror", 1);
+    pub const NEXT: Icon = Icon::Art("people", 7);
+    pub const PLAY: Icon = Icon::Art("people", 4);
     pub const SHAPE: Icon = Icon::Art("person", 0);
     pub const WEIGHT: Icon = Icon::Art("burger", 5);
     pub const MUSCLE: Icon = Icon::Art("biceps", 0);
@@ -99,15 +108,20 @@ pub enum Screen {
     Worn,
     /// What was on lately.
     Recent,
-    /// The outfits the player saved, and one of them.
+    /// The outfits the player saved, one of them, and its name.
     Saved,
     SavedOne(u32),
+    Rename(u32),
     Outfits,
     SkinTones,
     /// How the body is shaped, all of it or one part.
     Shape(Option<Area>),
+    /// The keys that can open the menu.
+    MenuKey,
     /// A page of characters.
     People(u8),
+    /// What there is to do with one of them.
+    Person(u16),
     /// The pages of characters with tattoos, and one of them.
     Ink(Option<u8>),
     /// The tattoos of one character.
@@ -134,16 +148,28 @@ pub enum Act {
     Ink(u16, u16),
     /// Turns the player into a character, or gives that one other clothes.
     Become(u16),
+    /// Gives the main character the face, the body or all of somebody.
+    Guise(u16, What),
+    /// Shows the next look of somebody.
+    GuiseLook(u16),
+    /// How high a face of the other sex sits.
+    FaceHeight,
+    /// Gives the main character their own face or body back.
+    OwnLook(What),
     Yourself,
     NextOutfit,
     Turn(Switch),
     Layering,
     ClothesOf,
     KeepClothes,
+    /// This key opens the menu from now on.
+    MenuKey(&'static str),
     KeepNow,
     /// Saves what is worn as an outfit: a new one, or over this one.
     SaveOutfit(Option<u32>),
-    LoadOutfit(u32),
+    LoadOutfit(u32, Part),
+    /// Calls it what was typed on the page.
+    NameOutfit(u32),
     DropOutfit(u32),
     Repair,
     PutBack,
@@ -233,6 +259,17 @@ impl Entry {
     }
 }
 
+/// A saved outfit, as far as the pages show it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outline {
+    pub n: u32,
+    pub title: String,
+    pub is_named: bool,
+    pub pieces: usize,
+    /// The player wears just this.
+    pub is_on: bool,
+}
+
 /// What the pages depend on besides the wardrobe.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Now {
@@ -263,10 +300,14 @@ pub struct Now {
     pub plain: bool,
     /// The pieces had on lately, the newest first.
     pub recent: Vec<u32>,
-    /// The saved outfits of this character: their numbers and how many pieces each has.
-    pub saved: Vec<(u32, usize)>,
+    /// The saved outfits of this character.
+    pub saved: Vec<Outline>,
     /// The shape of the body, or why it can't be changed.
     pub body: Option<Result<body::Seen, &'static str>>,
+    /// What opens the menu.
+    pub key: String,
+    /// Whose face and body the main character has.
+    pub guise: guise::Seen,
 }
 
 impl Now {
@@ -335,7 +376,8 @@ pub fn hint(screen: &Screen) -> Option<&'static str> {
         Screen::Outfits => Some("Type a name or a hash"),
         Screen::People(_) => Some("Type a name to search"),
         Screen::Ink(_) => Some("Type a name, like Dwnply"),
-        Screen::Tab(Tab::Settings) | Screen::Styles(_) | Screen::Worn | Screen::Recent | Screen::Saved | Screen::SavedOne(_) | Screen::SkinTones | Screen::Shape(_) | Screen::InkOf(_) | Screen::Failed(_) => None,
+        Screen::Rename(_) => Some("Type a name for this outfit"),
+        Screen::Tab(Tab::Settings) | Screen::MenuKey | Screen::Styles(_) | Screen::Worn | Screen::Recent | Screen::Saved | Screen::SavedOne(_) | Screen::SkinTones | Screen::Shape(_) | Screen::InkOf(_) | Screen::Person(_) | Screen::Failed(_) => None,
     }
 }
 
@@ -369,11 +411,14 @@ pub fn entries(w: &Wardrobe, now: &Now, screen: &Screen, search: &str) -> Vec<En
         Screen::Recent => recent(w, now),
         Screen::Saved => saved(now),
         Screen::SavedOne(n) => saved_one(now, n),
+        Screen::Rename(n) => rename(now, n, search),
+        Screen::MenuKey => menu_keys(now),
         Screen::Outfits => outfits(w, now, &words),
         Screen::SkinTones => skin_tones(w, now),
         Screen::Shape(None) => shape(now),
         Screen::Shape(Some(area)) => shape_of(now, area),
         Screen::People(section) => characters(now, Some(section), &words),
+        Screen::Person(who) => person(now, who),
         Screen::Failed(why) => vec![
             Entry::message(icon::WARNING, "The clothing list can't be read").about(format!("Why: {why}.")),
             Entry::action(icon::REPAIR, "Try again", Act::Retry).about("Reads the game's clothing list again."),
@@ -409,7 +454,7 @@ fn wardrobe(w: &Wardrobe, now: &Now) -> Vec<Entry> {
     let mut out = vec![Entry::page(icon::WORN, "Wearing now", Screen::Worn)
         .detail(count(on))
         .about("Everything you have on, with hair, tattoos and jewelry. Enter takes a piece off.")];
-    out.push(Entry::page(icon::OUTFIT, "My outfits", Screen::Saved).detail(count(now.saved.len())).about("Save what you wear, and put it on again with one press."));
+    out.push(Entry::page(icon::OUTFIT, "My outfits", Screen::Saved).detail(count(now.saved.len())).about("Save what you wear, look at your outfits and put them on again."));
     if !now.recent.is_empty() {
         out.push(Entry::page(icon::WORN, "Recently worn", Screen::Recent).about("Everything you had on lately, the newest first. Find a piece again here."));
     }
@@ -791,19 +836,43 @@ fn worn(w: &Wardrobe, now: &Now) -> Vec<Entry> {
 
 fn saved(now: &Now) -> Vec<Entry> {
     let mut out = vec![Entry::action(icon::OUTFIT, "Save what I wear now", Act::SaveOutfit(None)).about("Makes a new outfit of everything you have on.")];
-    out.extend(now.saved.iter().map(|&(n, pieces)| Entry::page(icon::OUTFIT, format!("Outfit {n}"), Screen::SavedOne(n)).detail(format!("{pieces} pieces"))));
+    out.extend(now.saved.iter().map(|o| {
+        let detail = if o.is_on { "on".to_string() } else { format!("{} pieces", o.pieces) };
+        Entry::page(icon::OUTFIT, o.title.clone(), Screen::SavedOne(o.n)).detail(detail).on(o.is_on)
+    }));
     out
 }
 
+fn outline(now: &Now, n: u32) -> Option<&Outline> {
+    now.saved.iter().find(|o| o.n == n)
+}
+
+fn deleted() -> Vec<Entry> {
+    vec![Entry::message(icon::INFO, "This outfit was deleted")]
+}
+
 fn saved_one(now: &Now, n: u32) -> Vec<Entry> {
-    if !now.saved.iter().any(|o| o.0 == n) {
-        return vec![Entry::message(icon::INFO, "This outfit was deleted")];
+    if outline(now, n).is_none() {
+        return deleted();
     }
     vec![
-        Entry::action(icon::OUTFIT, "Put it on", Act::LoadOutfit(n)),
+        Entry::action(icon::OUTFIT, "Put it on", Act::LoadOutfit(n, Part::All)).about("Everything you had on when you saved it, with hair, makeup and tattoos."),
+        Entry::action(icon::CLOTHES, "Put on only the clothes", Act::LoadOutfit(n, Part::Clothes)).about("The clothes and accessories. Your hair, makeup and tattoos stay."),
+        Entry::page(icon::NAME, "Rename it", Screen::Rename(n)),
         Entry::action(icon::REPAIR, "Save over it", Act::SaveOutfit(Some(n))).about("This outfit becomes what you wear now."),
         Entry::action(icon::OFF, "Delete it", Act::DropOutfit(n)),
     ]
+}
+
+fn rename(now: &Now, n: u32, typed: &str) -> Vec<Entry> {
+    let Some(o) = outline(now, n) else { return deleted() };
+    match keeper::name_from(typed) {
+        Some(name) => vec![Entry::action(icon::NAME, format!("Call it {name}"), Act::NameOutfit(n))],
+        None if o.is_named => {
+            vec![Entry::action(icon::BACK, format!("Call it Outfit {n} again"), Act::NameOutfit(n)).about("Or type another name.")]
+        }
+        None => vec![Entry::message(icon::NAME, "Type a name").about("What you type shows above the list. Enter saves it.")],
+    }
 }
 
 fn recent(w: &Wardrobe, now: &Now) -> Vec<Entry> {
@@ -846,8 +915,9 @@ fn cast(now: &Now) -> Vec<Entry> {
     if now.is_self() {
         out.push(
             Entry::message(icon::YOU, format!("You are {own}"))
-                .about("Pick anyone below to play as them. Your money, weapons and story stay yours."),
+                .about(format!("Pick anyone below. {own} can have their face, their body or their whole look, or you play as them.")),
         );
+        out.extend(own_again(now));
     } else {
         let who = now.model.map_or("somebody", people::name_of);
         let stays = match now.is_kept {
@@ -897,18 +967,139 @@ fn characters(now: &Now, section: Option<u8>, words: &[String]) -> Vec<Entry> {
                 _ if section.is_none() => (Mark::None, SECTIONS[usize::from(page)].0),
                 _ => (Mark::None, ""),
             };
+            let has_page = has_page(now, i);
+            let (mark, detail) = match borrowed(now, i) {
+                Some(b) if has_page && mark == Mark::None => b,
+                _ => (mark, detail),
+            };
             let enter = match (is(now.model), now.outfits.0 > 1) {
                 (true, true) => "Enter gives them the next of their own outfits.",
                 (true, false) => "This is you now.",
+                _ if has_page => "Enter shows what you can take from them.",
                 _ => "Enter turns you into this character.",
             };
             let name = if raw.is_empty() { String::new() } else { format!(", {raw}") };
-            Entry::action(icons::of_section(page), label, Act::Become(i))
-                .detail(clip(detail, DETAIL_MAX))
+            let row = match has_page {
+                true => Entry::page(icons::of_section(page), label, Screen::Person(i)),
+                false => Entry::action(icons::of_section(page), label, Act::Become(i)),
+            };
+            row.detail(clip(detail, DETAIL_MAX))
                 .mark(mark)
                 .about(clip(&format!("{enter} Model 0x{hash:016X}{name}"), TEXT_MAX))
         })
         .collect()
+}
+
+/// Whether somebody has a page of their own: there is more to do with them than turning into them. The
+/// main characters can't have each other's face: the game has each only once, and it sits higher on Jason.
+fn has_page(now: &Now, who: u16) -> bool {
+    let model = people::model_of(who);
+    !people::is_animal(who) && now.model != Some(model) && people::lead_of(model).is_none()
+}
+
+/// What the main character has from somebody, for their row.
+fn borrowed(now: &Now, who: u16) -> Option<(Mark, &'static str)> {
+    let of = |m: Option<Model>| now.is_self() && m == Some(people::model_of(who));
+    if now.guise.coming.is_some_and(|c| c.0 == who) {
+        return Some((Mark::Loading, "loading"));
+    }
+    match (of(now.guise.face), of(now.guise.body)) {
+        (true, true) => Some((Mark::On, "face and body")),
+        (true, false) => Some((Mark::On, "their face")),
+        (false, true) => Some((Mark::On, "their body")),
+        (false, false) => None,
+    }
+}
+
+/// The rows that give a main character their own face and body back.
+fn own_again(now: &Now) -> Vec<Entry> {
+    let (Some(own), true) = (now.lead.map(|l| NAMES[l]), now.is_self()) else { return Vec::new() };
+    let row = |label: String, whose: &str, what: What, stays: &str| {
+        Entry::action(icon::BACK, label, Act::OwnLook(what))
+            .detail(clip(whose, DETAIL_MAX))
+            .about(clip(&format!("Gives {own} their own {stays}"), TEXT_MAX))
+    };
+    let (face, body) = (now.guise.face.map(people::name_of), now.guise.body.map(people::name_of));
+    let mut out = Vec::new();
+    if let (Some(a), Some(_)) = (face, body) {
+        out.push(row(format!("{own}'s own face and body"), a, What::Look, "face and body back. Clothes you chose since then stay on."));
+    }
+    if let Some(name) = face {
+        out.push(row(format!("{own}'s own face"), name, What::Face, "face back. Everything else stays as it is.").view(FACE));
+    }
+    if let Some(name) = body {
+        out.push(row(format!("{own}'s own body"), name, What::Body, "body back. The face and the clothes stay as they are."));
+    }
+    if let Some(at) = now.guise.height {
+        out.push(
+            Entry::new(Kind::Slider, icon::FACE, "Height of the face", Act::FaceHeight)
+                .detail(format!("{at}"))
+                .about("This face was made for other bones. Left and right move it down and up, 5 cm at most, until the eyes sit right.")
+                .view(FACE),
+        );
+    }
+    out
+}
+
+/// What there is to do with somebody: taking their face, their body or all of it, or playing as them.
+fn person(now: &Now, who: u16) -> Vec<Entry> {
+    let (model, name) = (people::model_of(who), NPCS[usize::from(who)].3);
+    let mut out = Vec::new();
+    if let (Some(own), true) = (now.lead.map(|l| NAMES[l]), now.is_self()) {
+        let mark = |what: What| {
+            let has = (now.guise.face == Some(model), now.guise.body == Some(model));
+            let is_on = match what {
+                What::Look => has == (true, true),
+                What::Face => has.0,
+                What::Body => has.1,
+            };
+            match now.guise.coming {
+                Some(c) if c == (who, what) => Mark::Loading,
+                _ if is_on => Mark::On,
+                _ => Mark::None,
+            }
+        };
+        let row = |icon, label: String, what: What, about: String| {
+            let m = mark(what);
+            Entry::action(icon, label, Act::Guise(who, what)).mark(m).detail(word(m)).about(clip(&about, TEXT_MAX))
+        };
+        // Whatever is made for a man doesn't fit a woman, except for the face.
+        if now.guise.is_other {
+            let (theirs, own_is) = if now.lead == Some(1) { ("a man's face", "her") } else { ("a woman's face", "his") };
+            let about = format!("{own} gets {theirs} and keeps {own_is} own body, hair and clothes. The rest of them wouldn't fit.");
+            out.push(row(icon::FACE, format!("Put their face on {own}"), What::Face, about).view(FACE));
+        } else {
+            let (his, he) = if now.lead == Some(1) { ("her", "she") } else { ("his", "he") };
+            let look = format!("{own} looks like them, clothes too, and stays {own} in the story. From big people {he} only gets the face and hair.");
+            out.push(row(icon::OUTFIT, format!("Make {own} look like them"), What::Look, look));
+            out.push(row(icon::FACE, "Only their face".to_string(), What::Face, format!("{own} gets the face and keeps {his} own hair, body and clothes.")).view(FACE));
+            out.push(row(icon::SHAPE, "Only their body".to_string(), What::Body, format!("{own} gets the body and keeps {his} own face and clothes.")));
+        }
+        let (all, at) = now.guise.looks;
+        if all > 1 {
+            out.push(
+                Entry::new(Kind::Choice, icon::NEXT, "Which of their looks", Act::GuiseLook(who))
+                    .detail(format!("{} of {all}", at % all + 1))
+                    .about("The game has several versions of this person, often with another face. Choose one, then take it with a row above."),
+            );
+        }
+        out.extend(own_again(now));
+    } else {
+        let own = now.lead.map_or("yourself", |l| NAMES[l]);
+        out.push(
+            Entry::action(icon::BACK, format!("Be {own} again"), Act::Yourself)
+                .about(clip(&format!("Only {own} can take somebody's face or body, so turn back into {own} first."), TEXT_MAX)),
+        );
+    }
+    let is_coming = now.coming == Some(model);
+    let stays = if now.settings.keep_character { "You stay this person until you go back." } else { "You are this person until the game loads again." };
+    out.push(
+        Entry::action(icon::PLAY, "Play as them instead", Act::Become(who))
+            .mark(if is_coming { Mark::Loading } else { Mark::None })
+            .detail(if is_coming { "loading" } else { "" })
+            .about(clip(&format!("Turns you into {name} altogether, with their voice and their way of moving. {stays}"), TEXT_MAX)),
+    );
+    out
 }
 
 fn tattoos(n: usize) -> String {
@@ -1003,6 +1194,11 @@ fn settings(now: &Now) -> Vec<Entry> {
     };
     let switch = |icon, which, label, about| Entry::new(Kind::Switch(s.is_on(which)), icon, label, Act::Turn(which)).about(about);
     let choice = |icon, label, now: &str, about, act| Entry::new(Kind::Choice, icon, label, act).detail(now).about(about);
+    let key = if hotkey::IS_OURS {
+        Entry::page(icon::KEY, "Menu key", Screen::MenuKey).about("The key that opens this menu, for when another mod uses the same one.")
+    } else {
+        Entry::message(icon::KEY, "Menu key").about("VIper gives this menu its key. You can change it there, on the Key Bindings tab.")
+    };
     vec![
         switch(
             Icon::Art("eye", 1),
@@ -1045,6 +1241,7 @@ fn settings(now: &Now) -> Vec<Entry> {
             "Only what fits my character",
             "Hides clothes made for the other body. Jewelry, glasses, hats and bags show for both.",
         ),
+        key.detail(clip(&now.key, DETAIL_MAX)),
         Entry::action(icon::REPAIR, "Repair my look now", Act::Repair)
             .about("Loads all your clothes again and puts them on, for when something is missing or looks wrong."),
         Entry::message(icons::of_shelf(Shelf::Underwear), "Underwear always stays on")
@@ -1064,10 +1261,17 @@ fn settings(now: &Now) -> Vec<Entry> {
     ]
 }
 
+fn menu_keys(now: &Now) -> Vec<Entry> {
+    let row = |k: &'static str| {
+        Entry::action(icon::KEY, k, Act::MenuKey(k)).on(now.key == k).about("Opens this menu from now on. Take one that no other mod uses.")
+    };
+    hotkey::KEYS.into_iter().map(row).collect()
+}
+
 /// The view of a whole page, for when it is empty.
 pub fn view_of_page(screen: &Screen) -> View {
     match screen {
-        Screen::SkinTones => FACE,
+        Screen::SkinTones | Screen::Person(_) => FACE,
         Screen::Shape(Some(area)) => views::of_area(*area),
         _ => WHOLE,
     }
@@ -1142,6 +1346,37 @@ mod tests {
             }
         }
         pages
+    }
+
+    #[test]
+    fn saved_outfits_open_and_go_by_their_names() {
+        let w = from_table();
+        let outfit = |n, title: &str, is_on| Outline { n, title: title.to_string(), is_named: !title.starts_with("Outfit"), pieces: 9, is_on };
+        let longest = "W".repeat(keeper::NAME_MAX);
+        let now = Now { saved: vec![outfit(1, "Outfit 1", true), outfit(4, "Beach day", false), outfit(24, &longest, false)], ..man() };
+        assert_eq!(walk(&w, &now, &Screen::Saved, &mut 0), 7);
+        let list = entries(&w, &now, &Screen::Saved, "");
+        assert_eq!(labels(&list), ["Save what I wear now", "Outfit 1", "Beach day", longest.as_str()]);
+        assert_eq!(list[1].mark, Mark::On);
+        // The clothes alone, with your own hair and tattoos, is a row of its own.
+        let one = entries(&w, &now, &Screen::SavedOne(4), "");
+        assert!(one.iter().any(|e| e.act == Act::LoadOutfit(4, Part::Clothes)) && one.iter().any(|e| e.act == Act::LoadOutfit(4, Part::All)));
+        let named = |n, typed: &str| entries(&w, &now, &Screen::Rename(n), typed);
+        assert_eq!(labels(&named(1, "")), ["Type a name"]);
+        assert_eq!(labels(&named(1, "Date night ")), ["Call it Date night"]);
+        assert_eq!(labels(&named(4, "")), ["Call it Outfit 4 again"]);
+        check(&named(1, &"m".repeat(80))[0]);
+        for gone in [Screen::SavedOne(2), Screen::Rename(2)] {
+            assert_eq!(labels(&entries(&w, &now, &gone, "")), ["This outfit was deleted"]);
+        }
+    }
+
+    #[test]
+    fn the_menu_key_is_marked() {
+        let now = Now { key: "F7".to_string(), ..man() };
+        let all = entries(&from_table(), &now, &Screen::MenuKey, "");
+        all.iter().for_each(check);
+        assert_eq!(all.iter().filter(|e| e.mark == Mark::On).map(|e| e.label.as_str()).collect::<Vec<_>>(), ["F7"]);
     }
 
     #[test]
@@ -1357,12 +1592,78 @@ mod tests {
         assert_eq!((all[1].label.as_str(), all[1].detail.as_str()), ("Their next outfit", "2 of 4"));
         let found = entries(w, &now, &page, "raul");
         assert_eq!((found[0].detail.as_str(), &found[0].act), ("you", &Act::Become(who)));
+        let found: Vec<Entry> = found.into_iter().chain(entries(w, &man(), &page, "raul")).collect();
+        assert!(found.iter().any(|e| e.act == Act::Open(Screen::Person(who))));
         for e in all.iter().chain(&found) {
             check(e);
         }
         // Who can't be told apart can still go back.
         let lost = Now { lead: None, ..now };
         assert_eq!(entries(w, &lost, &page, "")[0].label, "Be yourself again");
+    }
+
+    #[test]
+    fn a_face_and_a_body_can_be_taken_and_given_back() {
+        let w = from_index();
+        let find = |name: &str| NPCS.iter().position(|n| n.3 == name).unwrap() as u16;
+        let who = find("Raul");
+        let acts = |all: &[Entry]| all.iter().map(|e| e.act.clone()).collect::<Vec<_>>();
+        let take = [What::Look, What::Face, What::Body].map(|x| Act::Guise(who, x));
+
+        let me = Now { guise: guise::Seen { looks: (5, 1), ..Default::default() }, ..man() };
+        let all = entries(w, &me, &Screen::Person(who), "");
+        assert_eq!(acts(&all), [&take[..], &[Act::GuiseLook(who), Act::Become(who)]].concat());
+        assert_eq!((all[0].label.as_str(), all[3].detail.as_str(), all[3].kind), ("Make Jason look like them", "2 of 5", Kind::Choice));
+
+        // One look is nothing to choose from; what is on is marked and can be given back.
+        let theirs = Some(people::model_of(who));
+        let has = |face, body, coming| Now { guise: guise::Seen { face, body, coming, looks: (1, 0), ..Default::default() }, ..man() };
+        let on = has(theirs, None, None);
+        let face = entries(w, &on, &Screen::Person(who), "");
+        assert_eq!(acts(&face), [&take[..], &[Act::OwnLook(What::Face), Act::Become(who)]].concat());
+        assert_eq!((face[0].mark, face[1].mark, face[2].mark), (Mark::None, Mark::On, Mark::None));
+        let both = has(theirs, theirs, None);
+        let whole = entries(w, &both, &Screen::Person(who), "");
+        assert_eq!(acts(&whole)[3..6], [What::Look, What::Face, What::Body].map(Act::OwnLook));
+        assert_eq!(whole[0].mark, Mark::On);
+        let coming = has(None, None, Some((who, What::Body)));
+        assert_eq!(entries(w, &coming, &Screen::Person(who), "")[2].mark, Mark::Loading);
+
+        // Between a man and a woman only the face is there to take.
+        let she = Now { model: Some(Model::from_hash(LEADS[1])), lead: Some(1), guise: guise::Seen { looks: (3, 0), is_other: true, ..Default::default() }, ..man() };
+        let hers = entries(w, &she, &Screen::Person(who), "");
+        assert_eq!(acts(&hers), [Act::Guise(who, What::Face), Act::GuiseLook(who), Act::Become(who)]);
+        assert_eq!(hers[0].label, "Put their face on Lucia");
+
+        // His face on her can go up and down, on both pages.
+        let on_her = Now { guise: guise::Seen { face: theirs, height: Some(-20), ..she.guise.clone() }, ..she.clone() };
+        let moved = entries(w, &on_her, &Screen::Person(who), "");
+        let slider = moved.iter().find(|e| e.act == Act::FaceHeight).unwrap();
+        assert_eq!((slider.kind, slider.detail.as_str(), slider.view), (Kind::Slider, "-20", FACE));
+        assert!(entries(w, &on_her, &Screen::Tab(Tab::Characters), "").iter().any(|e| e.act == Act::FaceHeight));
+        assert!(!face.iter().any(|e| e.act == Act::FaceHeight));
+
+        // The first page has the way back too, and the list says who it is.
+        let first = entries(w, &both, &Screen::Tab(Tab::Characters), "");
+        assert_eq!(acts(&first)[1..4], [What::Look, What::Face, What::Body].map(Act::OwnLook));
+        let row = |now: &Now| entries(w, now, &Screen::Tab(Tab::Characters), "raul").into_iter().find(|e| e.act == Act::Open(Screen::Person(who))).unwrap();
+        assert_eq!((row(&on).detail, row(&both).detail, row(&coming).detail), ("their face".into(), "face and body".into(), "loading".into()));
+
+        // As somebody else there is no main character to give a face to.
+        let other = Now { model: Some(people::model_of(find("Lucia Dad"))), ..me.clone() };
+        assert_eq!(acts(&entries(w, &other, &Screen::Person(who), "")), [Act::Yourself, Act::Become(who)]);
+        // The main characters are only somebody to be, and so are animals.
+        assert!(!has_page(&me, find("Lucia")) && !has_page(&me, find("Jason")));
+        let animal = NPCS.iter().position(|n| SECTIONS[usize::from(n.2)].1).unwrap() as u16;
+        assert!(!has_page(&me, animal));
+
+        for e in all.iter().chain(&face).chain(&whole).chain(&first).chain(&hers).chain(&moved) {
+            check(e);
+        }
+        // Everybody's name fits.
+        for i in (0..NPCS.len() as u16).filter(|i| has_page(&me, *i)) {
+            entries(w, &me, &Screen::Person(i), "").iter().for_each(check);
+        }
     }
 
     #[test]

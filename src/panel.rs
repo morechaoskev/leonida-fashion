@@ -140,6 +140,8 @@ pub struct Shown {
     /// What the camera looks at, and how to move it.
     pub view: String,
     pub how: String,
+    /// What closes the menu, for beside its name.
+    pub key: String,
 }
 
 #[derive(Default)]
@@ -246,6 +248,9 @@ impl Panel {
             movie.call(g, "root.wf_show", &[Int(1)])?;
         }
         let old = self.sent.take().unwrap_or_default();
+        if first || old.key != new.key {
+            movie.call(g, "root.wf_key", &[Str(&new.key)])?;
+        }
         if first || old.view != new.view || old.how != new.how {
             movie.call(g, "root.wf_view", &[Str(&new.view), Str(&new.how)])?;
         }

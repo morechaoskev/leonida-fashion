@@ -6,6 +6,7 @@ class Preview {
 	public static function start(m:Wardrobe.Main) {
 		m.wf_size(number(haxe.macro.Compiler.getDefine("width"), 1920), number(haxe.macro.Compiler.getDefine("height"), 1080));
 		m.wf_show(1);
+		m.wf_key(haxe.macro.Compiler.getDefine("key") == null ? "F3" : haxe.macro.Compiler.getDefine("key"));
 		switch (haxe.macro.Compiler.getDefine("preview")) {
 			case "brands": brands(m);
 			case "list": list(m);
