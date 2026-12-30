@@ -5,83 +5,16 @@ import flash.text.TextField;
 import flash.text.TextFormatAlign;
 import Art;
 import Rows;
-
-/** The name of the mod: glass letters, drawn from their outlines so that nothing gets cut off. */
-class Title extends Sprite {
-	var chip:Shape;
-	var key:TextField;
-
-	public function new() {
-		super();
-		var art = new Shape();
-		addChild(art);
-		var g = art.graphics;
-		write(g, Logo.PLAIN, [0xFFFFFF, 0xFFE3F4, 0xD9F3FF]);
-		write(g, Logo.SCRIPT, [0xFF4FB8, 0xC77DFF, 0x3FD0FF]);
-		chip = new Shape();
-		addChild(chip);
-		key = Txt.strong(this, 13, TextFormatAlign.CENTER);
-	}
-
-	/** The key that opens and closes the menu. */
-	public function press(name:String) {
-		var w = 46.0;
-		if (name.length > 3) w += (name.length - 3) * 9;
-		chip.graphics.clear();
-		if (name != "") Paint.lens(chip.graphics, RowView.W - w, 11, w, 30, 15);
-		Txt.put(key, RowView.W - w, 16, w, name, Paint.TEXT);
-	}
-
-	/** One word: its shadow, its colors, then the light on the upper half of the letters. */
-	static function write(g:Graphics, word:Array<Array<Array<Float>>>, colors:Array<UInt>) {
-		var left = 9999.0, right = 0.0, top = 9999.0, low = 0.0;
-		for (letter in word) for (c in letter) {
-			var i = 0;
-			while (i < c.length) {
-				left = Math.min(left, c[i]);
-				right = Math.max(right, c[i]);
-				top = Math.min(top, c[i + 1]);
-				low = Math.max(low, c[i + 1]);
-				i += 2;
-			}
-		}
-		for (letter in word) {
-			g.beginFill(0x12041F, 0.55);
-			trace_(g, letter, 1.5, 2.5);
-		}
-		for (letter in word) {
-			Paint.pour(g, left, top, right - left, low - top, colors, [1, 1, 1], [0, 128, 255], false);
-			trace_(g, letter, 0, 0);
-		}
-		for (letter in word) {
-			Paint.pour(g, left, top, right - left, low - top, [0xFFFFFF, 0xFFFFFF, 0xFFFFFF], [0.75, 0.25, 0], [0, 105, 150], true);
-			trace_(g, letter, 0, 0);
-		}
-	}
-
-	static function trace_(g:Graphics, letter:Array<Array<Float>>, dx:Float, dy:Float) {
-		for (c in letter) {
-			g.moveTo(c[0] + dx, c[1] + dy);
-			var i = 2;
-			while (i < c.length) {
-				g.lineTo(c[i] + dx, c[i + 1] + dy);
-				i += 2;
-			}
-			g.lineTo(c[0] + dx, c[1] + dy);
-		}
-		g.endFill();
-	}
-
-	public function step() {}
-}
+import Title;
 
 /** The line of tabs. */
 class Tabs extends Sprite {
 	static var NAMES = ["Wardrobe", "Brands", "Characters", "Skin & Body", "Settings"];
 	static var ICONS = ["hanger", "label", "person", "biceps", "gear"];
-	static var DIM = [0xD8D8E0, 0xC2C2CE, 0x9C9CAA, 0x666674, 0x3C3C48, -1];
+	static var DIM = [0xB9BBC8, 0xAEB0BE, 0x9C9CAA, 0x666674, 0x3C3C48, -1];
+	static var LIT = [0xFFFFFF, 0xF2ECFF, 0xE0E0EC, 0xB0B0C0, 0x50505C, 0x1A0F33];
 	static inline var STEP = 118.4;
-	static inline var H = 62.0;
+	static inline var H = 58.0;
 
 	var names:Array<TextField> = [];
 	var dim:Array<Shape> = [];
@@ -94,32 +27,27 @@ class Tabs extends Sprite {
 		super();
 		var tray = new Shape();
 		addChild(tray);
-		Paint.box(tray.graphics, 0, 0, RowView.W, H, H / 2, 0x000000, 0.34);
-		Paint.edge(tray.graphics, 0, 0, RowView.W, H, H / 2, 1, 0xFFFFFF, 0.08);
+		Paint.box(tray.graphics, 0, 0, RowView.W, H, 18, 0x000000, 0.26);
+		Paint.edge(tray.graphics, 0, 0, RowView.W, H, 18, 1, 0xFFFFFF, 0.07);
 		bar = new Shape();
 		addChild(bar);
-		gel(bar.graphics);
+		Paint.lens(bar.graphics, 4, 4, STEP - 8, H - 8, 14);
 		for (i in 0...NAMES.length) tab(i);
-	}
-
-	static function gel(g:Graphics) {
-		var w = STEP - 6, h = H - 6;
-		Paint.lens(g, 3, 3, w, h, h / 2);
 	}
 
 	function tab(i:Int) {
 		dim.push(picture(i, DIM));
-		bright.push(picture(i, Paint.tones(0x3FA9F5)));
+		bright.push(picture(i, LIT));
 		bright[i].visible = false;
 		var t = Txt.strong(this, 12, TextFormatAlign.CENTER);
-		Txt.put(t, i * STEP - 6, 36, STEP + 12, NAMES[i], Paint.MUTED);
+		Txt.put(t, i * STEP - 6, 33, STEP + 12, NAMES[i], Paint.MUTED);
 		names.push(t);
 	}
 
 	function picture(i:Int, colors:Array<Int>):Shape {
 		var s = new Shape();
 		s.x = i * STEP + STEP / 2 - 14;
-		s.y = 8;
+		s.y = 6;
 		addChild(s);
 		Art.draw(s.graphics, ICONS[i], 0, 0, 28, colors);
 		return s;
@@ -184,12 +112,18 @@ class Hints extends Sprite {
 
 	function hint(n:Int, x:Float, y:Float, key:String, word:String):Float {
 		Txt.put(keys[n], x, y + 4.5, 160, key, 0xFFFFFF);
-		var w = Math.max(28, keys[n].textWidth + 20), g = caps.graphics;
+		var w = Math.max(28, keys[n].textWidth + 18), g = caps.graphics;
 		keys[n].width = w;
-		Paint.box(g, x, y, w, 28, 14, 0xFFFFFF, 0.11);
-		Paint.edge(g, x, y, w, 28, 14, 1, 0xFFFFFF, 0.18);
+		cap(g, x, y, w, 28);
 		Txt.put(words[n], x + w + 8, y + 4, 240, word, Paint.MUTED);
 		return x + w + 8 + words[n].textWidth + 20;
+	}
+
+	/** A key of a keyboard. */
+	public static function cap(g:Graphics, x:Float, y:Float, w:Float, h:Float) {
+		Paint.box(g, x, y + 1.5, w, h, 8, 0x000000, 0.35);
+		Paint.blend(g, x, y, w, h, 8, 0xFFFFFF, 0.20, 0xFFFFFF, 0.10, true);
+		Paint.rim(g, x, y, w, h, 8, 1, 0.42, 0.10, 0.10);
 	}
 }
 
@@ -197,7 +131,6 @@ class Hints extends Sprite {
 class Head extends Sprite {
 	static inline var SEARCH = 28.0;
 
-	var chip:Shape;
 	var field:Shape;
 	var before:TextField;
 	var here:TextField;
@@ -211,13 +144,11 @@ class Head extends Sprite {
 
 	public function new() {
 		super();
-		chip = new Shape();
-		addChild(chip);
 		field = new Shape();
 		addChild(field);
 		before = Txt.text(this, 15, TextFormatAlign.LEFT);
-		here = Txt.strong(this, 19, TextFormatAlign.LEFT);
-		counter = Txt.strong(this, 14, TextFormatAlign.CENTER);
+		here = Txt.strong(this, 23, TextFormatAlign.LEFT);
+		counter = Txt.text(this, 15, TextFormatAlign.RIGHT);
 		glass = Txt.icon(this, 18);
 		search = Txt.text(this, 17, TextFormatAlign.LEFT);
 		caret = new Shape();
@@ -242,29 +173,25 @@ class Head extends Sprite {
 	}
 
 	function counted(count:String) {
-		chip.graphics.clear();
-		Txt.put(counter, 0, -3, 200, count, Paint.SOFT);
-		var w = counter.textWidth + 24;
+		Txt.put(counter, 0, -3, 200, count, Paint.MUTED);
+		var w = counter.textWidth + 5;
 		counter.width = w;
 		counter.x = RowView.W - w;
-		if (count == "") return;
-		Paint.box(chip.graphics, RowView.W - w, -5, w, 26, 13, 0xFFFFFF, 0.09);
-		Paint.edge(chip.graphics, RowView.W - w, -5, w, 26, 13, 1.1, 0xFFFFFF, 0.14);
 	}
 
 	/** The last part of the path stands out; if it all is too long, it loses its beginning. */
 	function where(path:String, room:Float) {
 		var at = path.lastIndexOf("\u203A"), last = at < 0 ? path : StringTools.ltrim(path.substr(at + 1));
 		var way = at < 0 ? "" : path.substr(0, at + 1) + " ";
-		Txt.fit(here, 0, -7, room, last, Paint.TEXT);
-		Txt.put(before, 0, -3, 560, way, Paint.MUTED);
+		Txt.fit(here, -2, -11, room, last, Paint.TEXT);
+		Txt.put(before, -1, -3, 560, way, Paint.MUTED);
 		var free = room - here.textWidth - 12;
 		while (way != "" && before.textWidth > free) {
 			var next = way.indexOf("\u203A", 2);
 			way = next < 0 || next + 2 >= way.length ? "" : "\u2026 " + way.substr(next);
 			before.text = way;
 		}
-		here.x = way == "" ? 0 : before.textWidth + 9;
+		here.x = way == "" ? -2 : before.textWidth + 7;
 	}
 
 	function box(has:Bool) {
@@ -272,13 +199,57 @@ class Head extends Sprite {
 		var g = field.graphics;
 		g.clear();
 		if (!has) return;
-		Paint.box(g, 0, SEARCH, RowView.W, 42, 21, 0x000000, 0.36);
-		if (typing) Paint.holoEdge(g, 0, SEARCH, RowView.W, 42, 21, 2, 1) else Paint.edge(g, 0, SEARCH, RowView.W, 42, 21, 1.2, 0xFFFFFF, 0.13);
+		Paint.box(g, 0, SEARCH, RowView.W, 42, 13, 0xFFFFFF, 0.10);
+		if (typing) Paint.dawnEdge(g, 0, SEARCH, RowView.W, 42, 13, 1.8, 1);
 	}
 
 	public function step() {
 		tick = (tick + 1) % 30;
 		if (typing) caret.visible = tick < 18;
+	}
+}
+
+/** The rows of one kind on one card, and the highlight behind one of them. */
+class List extends Sprite {
+	var card:Shape;
+	var long = 0;
+	var rows:Array<RowView> = [];
+	var glide:Glide;
+	var apart:Float;
+
+	public function new(count:Int, apart:Float, tall:Bool) {
+		super();
+		this.apart = apart;
+		card = new Shape();
+		addChild(card);
+		var under = new Sprite();
+		addChild(under);
+		glide = new Glide(apart);
+		addChild(glide);
+		var above = new Sprite();
+		addChild(above);
+		for (i in 0...count) rows.push(new RowView(under, above, i * apart, apart, tall));
+	}
+
+	public function fill(lines:Array<String>, selected:Int, fresh:Bool) {
+		visible = lines.length > 0;
+		if (long != lines.length) back(lines.length);
+		for (i in 0...rows.length) if (i < lines.length) rows[i].show(lines[i], i == selected) else rows[i].hide();
+		if (selected >= 0 && selected < lines.length) glide.to(selected * apart, fresh) else glide.visible = false;
+	}
+
+	/** The card behind `n` rows. */
+	function back(n:Int) {
+		long = n;
+		var g = card.graphics;
+		g.clear();
+		if (n == 0) return;
+		Paint.box(g, 0, 0, RowView.W, n * apart, 20, 0xFFFFFF, 0.075);
+		Paint.rim(g, 0, 0, RowView.W, n * apart, 20, 1, 0.16, 0.05, 0.05);
+	}
+
+	public function step() {
+		if (visible) glide.step();
 	}
 }
 
@@ -289,15 +260,18 @@ class Panel extends Sprite {
 	static inline var W = 640.0;
 	static inline var H = 1000.0;
 	static inline var IN = 24.0;
+	/** The rows on the screen and how far apart they are; those with a photo are fewer and higher. */
 	static inline var ROWS = 11;
 	static inline var STEP = 52.0;
+	static inline var TALL_ROWS = 8;
+	static inline var TALL_STEP = 71.5;
 
-	var rows:Array<RowView> = [];
+	var short:List;
+	var tall:List;
 	var title:Title;
 	var tabs:Tabs;
 	var top:Head;
 	var list:Sprite;
-	var glide:Glide;
 	var bar:Shape;
 	var about:TextField;
 	var hints:Hints;
@@ -311,10 +285,10 @@ class Panel extends Sprite {
 		y = Y;
 		var s = new Shape();
 		addChild(s);
-		Paint.glass(s.graphics, 0, 0, W, H, 40);
+		Paint.glass(s.graphics, 0, 0, W, H, 34);
 		Paint.blend(s.graphics, IN, 899, RowView.W, 1.5, 0.7, 0xFFFFFF, 0.10, 0xFFFFFF, 0.10, false);
-		title = add(new Title(), IN - 2, 14);
-		tabs = add(new Tabs(), IN, 74);
+		title = add(new Title(), IN - 2, 10);
+		tabs = add(new Tabs(), IN, 78);
 		top = add(new Head(), IN, 152);
 		makeList();
 		about = Txt.lines(this, 16, 86);
@@ -330,13 +304,10 @@ class Panel extends Sprite {
 
 	function makeList() {
 		list = add(new Sprite(), IN, 0);
-		var under = new Sprite();
-		list.addChild(under);
-		glide = new Glide();
-		list.addChild(glide);
-		var above = new Sprite();
-		list.addChild(above);
-		for (i in 0...ROWS) rows.push(new RowView(under, above, i * STEP));
+		short = new List(ROWS, STEP, false);
+		list.addChild(short);
+		tall = new List(TALL_ROWS, TALL_STEP, true);
+		list.addChild(tall);
 		bar = new Shape();
 		list.addChild(bar);
 	}
@@ -347,30 +318,40 @@ class Panel extends Sprite {
 		listY = hint != null && hint != "" ? 232 : 186;
 	}
 
+	/** The menu opens. */
+	public function begin() {
+		title.begin();
+	}
+
 	public function key(name:String) {
 		title.press(name == null ? "" : name);
 	}
 
 	/** See `Main.wf_rows`. */
-	public function fill(text:String, selected:Int, top:Int, count:Int, page:Int) {
+	public function fill(text:String, selected:Int, top:Int, count:Int, page:Int, photos:Bool) {
 		var lines = text == null || text == "" ? [] : text.split("\n");
 		var fresh = page != lastPage;
 		if (fresh) slide = 1;
 		lastPage = page;
-		for (i in 0...ROWS) if (i < lines.length) rows[i].show(lines[i], i == selected) else rows[i].hide();
-		if (selected >= 0 && selected < lines.length) glide.to(selected * STEP, fresh) else glide.visible = false;
-		scrollbar(top, count);
+		(photos ? short : tall).fill([], -1, fresh);
+		(photos ? tall : short).fill(lines, selected, fresh);
+		scrollbar(top, count, photos ? TALL_ROWS : ROWS);
 		place();
 	}
 
-	function scrollbar(top:Int, count:Int) {
+	/** Takes the rows away, and with them their photos. */
+	public function empty() {
+		short.fill([], -1, true);
+		tall.fill([], -1, true);
+	}
+
+	function scrollbar(top:Int, count:Int, rows:Int) {
 		var g = bar.graphics;
 		g.clear();
-		if (count <= ROWS) return;
-		var all = ROWS * STEP - 4;
-		var h = Math.max(36, all * ROWS / count);
-		Paint.box(g, RowView.W + 7, 0, 5, all, 2.5, 0xFFFFFF, 0.10);
-		Paint.holo(g, RowView.W + 7, (all - h) * top / (count - ROWS), 5, h, 2.5, true);
+		if (count <= rows) return;
+		var all = ROWS * STEP - 16;
+		var h = Math.max(36, all * rows / count);
+		Paint.box(g, RowView.W + 8, 8 + (all - h) * top / (count - rows), 4, h, 2, 0xFFFFFF, 0.55);
 	}
 
 	public function foot(text:String, keys:String) {
@@ -388,7 +369,8 @@ class Panel extends Sprite {
 		title.step();
 		tabs.step();
 		top.step();
-		glide.step();
+		short.step();
+		tall.step();
 		if (slide > 0) {
 			slide = slide < 0.04 ? 0 : slide * 0.72;
 			place();

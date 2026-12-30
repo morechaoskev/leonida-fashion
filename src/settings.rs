@@ -88,11 +88,23 @@ pub enum Switch {
     Camera,
     SmoothCamera,
     KeepCharacter,
+    CarryClothes,
     OnlyMyFit,
+    ShowTeeth,
+    Sounds,
 }
 
 impl Switch {
-    const ALL: [Switch; 5] = [Switch::LivePreview, Switch::Camera, Switch::SmoothCamera, Switch::KeepCharacter, Switch::OnlyMyFit];
+    const ALL: [Switch; 8] = [
+        Switch::LivePreview,
+        Switch::Camera,
+        Switch::SmoothCamera,
+        Switch::KeepCharacter,
+        Switch::CarryClothes,
+        Switch::OnlyMyFit,
+        Switch::ShowTeeth,
+        Switch::Sounds,
+    ];
 
     const fn key(self) -> &'static str {
         match self {
@@ -100,7 +112,10 @@ impl Switch {
             Switch::Camera => "camera",
             Switch::SmoothCamera => "smooth_camera",
             Switch::KeepCharacter => "keep_character",
+            Switch::CarryClothes => "carry_clothes",
             Switch::OnlyMyFit => "only_my_fit",
+            Switch::ShowTeeth => "show_teeth",
+            Switch::Sounds => "menu_sounds",
         }
     }
 }
@@ -111,7 +126,12 @@ pub struct Settings {
     pub camera: bool,
     pub smooth_camera: bool,
     pub keep_character: bool,
+    /// What the player wears stays on when they take a look or turn into somebody.
+    pub carry_clothes: bool,
     pub only_my_fit: bool,
+    /// The lips open while grills are picked.
+    pub show_teeth: bool,
+    pub sounds: bool,
     pub layering: Mode,
     pub keep_clothes: Keep,
     /// The last group of clothes the menu shows.
@@ -125,7 +145,10 @@ impl Default for Settings {
             camera: true,
             smooth_camera: true,
             keep_character: true,
+            carry_clothes: true,
             only_my_fit: true,
+            show_teeth: true,
+            sounds: true,
             layering: Mode::default(),
             keep_clothes: Keep::default(),
             clothes_of: Group::default(),
@@ -140,7 +163,10 @@ impl Settings {
             Switch::Camera => &mut self.camera,
             Switch::SmoothCamera => &mut self.smooth_camera,
             Switch::KeepCharacter => &mut self.keep_character,
+            Switch::CarryClothes => &mut self.carry_clothes,
             Switch::OnlyMyFit => &mut self.only_my_fit,
+            Switch::ShowTeeth => &mut self.show_teeth,
+            Switch::Sounds => &mut self.sounds,
         }
     }
 

@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.9.0
+
+- **No more flicker when you change clothes with somebody else's look on.** Some pieces took parts of the borrowed
+  body away, and the mod kept putting them back. They go on together with the clothes now. A part that the game
+  refuses twice is left out, instead of being tried again and again.
+- **Your clothes stay on when you switch.** Take somebody's look or turn into somebody, and you keep what you wear.
+  Someone of the other sex or with a big body keeps their own clothes and gets your hats, jewelry and glasses.
+  **Keep my clothes on when I switch** in the settings turns it off. The setting that was called **Keep my
+  clothes** is **Bring my clothes back** now.
+- **See the grills.** While you choose some, your character parts the lips over closed teeth, like for a picture,
+  and the camera goes up to the mouth. For Jason, Lucia and every other adult.
+- **It starts in LARP More Better 0.9.** That launcher turns the game into its own, longer `larp.exe`, and the mod
+  waited for the original without a word. It takes both now, and its log says what it waits for.
+- **A new installer.** `Install.bat` finds your launcher on every drive, puts the mod into the right folder, turns
+  old copies off and tells you when the game runs it. `Check.bat` says what is wrong if the menu doesn't open. The
+  file for VIper is in the zip as well.
+
+## v0.8.0
+
+- **The mod's own menu opens again.** In v0.7.0 a missing entry in its file stopped it, and VIper's plain menu
+  came up instead. If a small part of the menu ever fails now, the rest of it stays, and a message tells you.
+- **A new look:** glass in the colors of the game, solid icons on colored tiles, rounder corners and calmer rows
+  instead of pills. The logo writes itself when the menu opens.
+- **Sounds** while you scroll, change tabs, open pages and put clothes on. **Menu sounds** in the settings turns
+  them off. They play through Windows and leave the game's own sound alone.
+- **Put these in the game's wardrobe,** under **My outfits**: adds what you wear to the clothes Jason or Lucia own,
+  so the game's own wardrobe has them too. Only for the two of them, and only for clothes made for them. The game
+  saves that with your progress, so make a copy of your save first if you want to be able to go back.
+
 ## v0.7.0
 
 - **Somebody else's look on Jason or Lucia.** Open anyone under **Characters** and choose **Make Jason look like
@@ -32,7 +61,7 @@
 - **Your clothes stay on in cars, on missions and at the wheel.** When the game takes your clothes off after a
   ride, a mission or a cutscene, they go back on within a few seconds of standing still. Until now that only
   worked if it took off a single piece. A hat, glasses, a mask or a haircut you get from the game in between
-  stays on, together with the rest. This works with **Keep my clothes** on **After loading**, the setting you
+  stays on, together with the rest. This works with **Bring my clothes back** (**Keep my clothes** up to v0.8.0) on **After loading**, the setting you
   start with, so there is no need for **Always** any more.
 - **When the game says no, the mod tells you why.** While you carry a bag of loot the game can refuse new
   clothes. The menu says so now, the page for the body shape too, and your kept clothes go on by themselves

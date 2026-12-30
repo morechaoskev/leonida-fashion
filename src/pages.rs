@@ -167,6 +167,8 @@ pub enum Act {
     KeepNow,
     /// Saves what is worn as an outfit: a new one, or over this one.
     SaveOutfit(Option<u32>),
+    /// Puts what is worn into the game's own wardrobe.
+    Own,
     LoadOutfit(u32, Part),
     /// Calls it what was typed on the page.
     NameOutfit(u32),
@@ -836,6 +838,12 @@ fn worn(w: &Wardrobe, now: &Now) -> Vec<Entry> {
 
 fn saved(now: &Now) -> Vec<Entry> {
     let mut out = vec![Entry::action(icon::OUTFIT, "Save what I wear now", Act::SaveOutfit(None)).about("Makes a new outfit of everything you have on.")];
+    if now.is_self() {
+        out.push(
+            Entry::action(icon::CLOTHES, "Put these in the game's wardrobe", Act::Own)
+                .about("The wardrobe in the safe house only saves outfits of clothes you own. This makes what you wear yours for good."),
+        );
+    }
     out.extend(now.saved.iter().map(|o| {
         let detail = if o.is_on { "on".to_string() } else { format!("{} pieces", o.pieces) };
         Entry::page(icon::OUTFIT, o.title.clone(), Screen::SavedOne(o.n)).detail(detail).on(o.is_on)
@@ -1232,7 +1240,13 @@ fn settings(now: &Now) -> Vec<Entry> {
             "Keep my character",
             "Whoever you turn into stays after loading, dying and starting the game again, until you go back.",
         ),
-        choice(Icon::Art("bookmark", 5), "Keep my clothes", s.keep_clothes.name(), s.keep_clothes.about(), Act::KeepClothes),
+        switch(
+            Icon::Art("coat", 3),
+            Switch::CarryClothes,
+            "Keep my clothes on when I switch",
+            "What you wear stays on when you take a look or turn into somebody. Off gives you their clothes.",
+        ),
+        choice(Icon::Art("bookmark", 5), "Bring my clothes back", s.keep_clothes.name(), s.keep_clothes.about(), Act::KeepClothes),
         Entry::action(Icon::Art("sparkles", 7), "Keep what I wear now", Act::KeepNow)
             .about("Remembers all you have on, even what you bought in a shop or got from the story."),
         switch(
@@ -1241,6 +1255,13 @@ fn settings(now: &Now) -> Vec<Entry> {
             "Only what fits my character",
             "Hides clothes made for the other body. Jewelry, glasses, hats and bags show for both.",
         ),
+        switch(
+            Icon::Art("tooth", 4),
+            Switch::ShowTeeth,
+            "Show teeth while picking grills",
+            "Your character opens the lips over closed teeth, like for a picture, so that you can see the grills.",
+        ),
+        switch(Icon::Art("speaker", 0), Switch::Sounds, "Menu sounds", "Soft ticks and chimes while you move through this menu."),
         key.detail(clip(&now.key, DETAIL_MAX)),
         Entry::action(icon::REPAIR, "Repair my look now", Act::Repair)
             .about("Loads all your clothes again and puts them on, for when something is missing or looks wrong."),
@@ -1356,8 +1377,10 @@ mod tests {
         let now = Now { saved: vec![outfit(1, "Outfit 1", true), outfit(4, "Beach day", false), outfit(24, &longest, false)], ..man() };
         assert_eq!(walk(&w, &now, &Screen::Saved, &mut 0), 7);
         let list = entries(&w, &now, &Screen::Saved, "");
-        assert_eq!(labels(&list), ["Save what I wear now", "Outfit 1", "Beach day", longest.as_str()]);
-        assert_eq!(list[1].mark, Mark::On);
+        assert_eq!(labels(&list), ["Save what I wear now", "Put these in the game's wardrobe", "Outfit 1", "Beach day", longest.as_str()]);
+        assert_eq!(list[2].mark, Mark::On);
+        let other = Now { model: Some(Model::from_hash(1)), ..now.clone() };
+        assert!(entries(&w, &other, &Screen::Saved, "").iter().all(|e| e.act != Act::Own), "only a main character has a wardrobe");
         // The clothes alone, with your own hair and tattoos, is a row of its own.
         let one = entries(&w, &now, &Screen::SavedOne(4), "");
         assert!(one.iter().any(|e| e.act == Act::LoadOutfit(4, Part::Clothes)) && one.iter().any(|e| e.act == Act::LoadOutfit(4, Part::All)));

@@ -533,7 +533,7 @@ pub fn start(g: &Game<'_>, app: &App) {
                     viper::log!("LAB is {}", crate::people::name_of(model));
                     return Ok(Flow::Continue);
                 }
-                viper::log!("LAB be {}: {:?}", crate::people::name_of(model), app.people().turn_into(g, &d, model, app.keeper().kept()));
+                viper::log!("LAB be {}: {:?}", crate::people::name_of(model), app.people().turn_into(g, &d, model, app.keeper().kept(), true));
                 from = now + BODY_MS;
             }
             Styles => {

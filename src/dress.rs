@@ -192,6 +192,8 @@ struct Sent {
     rivals: Vec<(Item, Item)>,
     /// The game left something out, so it got them once more.
     was_short: bool,
+    /// The same for parts of a body.
+    was_bare: bool,
     /// All of them have been on.
     was_on: bool,
     /// What was on at the last look, and when the next one is.
@@ -277,6 +279,11 @@ struct State {
     refused: bool,
     /// Kept pieces the game didn't take for this character, though it has them.
     lacks: (Option<ScriptHandle>, Vec<Item>),
+    /// What the main character has from somebody else that is no choice of the wardrobe, like the two halves of
+    /// a body, each with its kind. It goes along with every change of clothes.
+    lent: Vec<(Item, u32)>,
+    /// What nobody can do without: the main character's own head and halves of a body, each with its kind.
+    own: Vec<(Item, u32)>,
     /// Whether the game's rules are where the mod expects them, whether the player wants more on than
     /// they allow, and whether that was so since the game started.
     knows_rules: bool,
@@ -396,6 +403,13 @@ fn in_their_styles(items: Vec<Item>, on: &[Item]) -> Vec<Item> {
     items.into_iter().map(held).collect()
 }
 
+/// `items` with the parts of a body in the styles they are on in: the game may pick those by itself. `is_choice`
+/// tells which pieces the player can choose in the menu.
+fn as_they_are(items: Vec<Item>, on: &[Item], is_choice: impl Fn(u32) -> bool) -> Vec<Item> {
+    let now = |i: Item| on.iter().find(|o| o.hash == i.hash).filter(|_| !on.contains(&i) && !is_choice(i.hash)).copied().unwrap_or(i);
+    items.into_iter().map(now).collect()
+}
+
 /// Whether the game still has so many outfits of somebody to put together that another one has to wait.
 fn is_crowded(p: &Ped<'_>) -> bool {
     fast::queue(p).is_some_and(|q| q.len() >= CROWD)
@@ -463,6 +477,13 @@ impl Dresser {
         self.0.borrow_mut().lead = lead;
     }
 
+    /// What the main character has from somebody else, and what of their own takes its place where that doesn't
+    /// go on, each piece with its kind.
+    pub fn set_lent(&self, parts: Vec<(Item, u32)>, own: Vec<(Item, u32)>) {
+        let mut s = self.0.borrow_mut();
+        (s.lent, s.own) = (parts, own);
+    }
+
     /// Whether the game can have several pieces of one kind on.
     pub fn is_adding(&self) -> bool {
         self.0.borrow().adds
@@ -508,6 +529,8 @@ impl Dresser {
 
     /// Dresses a main character in all of these, with another face or body among them.
     pub fn disguise(&self, g: &Game<'_>, what: &str, items: Vec<Item>) -> Answer {
+        // What they had from others until now is in there, as far as it stays.
+        self.0.borrow_mut().lent.clear();
         self.change(g, For::Good, |s, _, _| match s.wardrobe.is_whole(&items, is_lead(g)) {
             true => Ok((items, what.to_string())),
             false => Err("there is not enough of a person in this look".to_string()),
@@ -524,8 +547,8 @@ impl Dresser {
 
     /// What of the kept clothes the game can put on the player, who has these `on`.
     pub fn possible(&self, g: &Game<'_>, items: Vec<Item>, on: &[Item]) -> Vec<Item> {
-        let mut items = in_their_styles(items, on);
         let s = self.0.borrow();
+        let mut items = in_their_styles(as_they_are(items, on, |h| s.wardrobe.is_listed(h)), on);
         let (me, model) = subject(g).ok().unzip();
         if me.is_some() && s.lacks.0 == me {
             items.retain(|i| !s.lacks.1.contains(i));
@@ -537,11 +560,16 @@ impl Dresser {
             // Of several of one kind, the last one is all that stays on.
             items = s.wardrobe.one_of_each(&items);
         }
+        let Some(female) = model.and_then(female_lead) else { return items };
         // Like in every change, or clothes that were kept with underwear below them would never be right.
-        match model.and_then(female_lead) {
-            Some(female) => s.wardrobe.with_underwear(items, female),
-            None => items,
+        let mut items = s.wardrobe.with_underwear(s.with_body(items, me), female);
+        // What the clothes cover is not lost.
+        let is_on = |i: &Item| on.iter().any(|o| o.hash == i.hash);
+        if items.iter().any(|i| !is_on(i) && !s.wardrobe.is_listed(i.hash)) {
+            let covered = s.covered(&items);
+            items.retain(|i| is_on(i) || !covered.contains(i));
         }
+        items
     }
 
     /// Pieces that don't stay on this body, whatever is tried. The rest is looked after without them.
@@ -549,6 +577,16 @@ impl Dresser {
         if let Ok((who, _)) = subject(g) {
             self.0.borrow_mut().lack(who, items.into_iter());
         }
+    }
+
+    /// Which of these pieces are not on for a reason: this body does without them, or the clothes cover them.
+    pub fn absent(&self, g: &Game<'_>, items: &[Item]) -> (Vec<u32>, Vec<u32>) {
+        let s = self.0.borrow();
+        let who = subject(g).ok().map(|c| c.0);
+        let is_out = |i: &&Item| who.is_some() && s.lacks.0 == who && s.lacks.1.iter().any(|l| l.hash == i.hash);
+        let on = s.current(g).map(|c| c.1).unwrap_or_default();
+        let all: Vec<Item> = on.iter().chain(items.iter().filter(|i| !on.iter().any(|o| o.hash == i.hash))).copied().collect();
+        (items.iter().filter(is_out).map(|i| i.hash).collect(), s.covered(&all).iter().map(|i| i.hash).collect())
     }
 
     /// Whether the player carries something: loot on the back, or anything in their hands.
@@ -720,8 +758,10 @@ impl Dresser {
         if !s.wardrobe.is_whole(&real, is_lead(g)) {
             return Err(CHANGING.to_string());
         }
+        // The way back has all of the body in it.
+        let real = if s.trial.is_none() && is_lead(g) { s.with_body(real, Some(who)) } else { real };
         let (items, what) = s.plan(&real, pick, mode, model, female)?;
-        let items = in_their_styles(items, &real);
+        let items = in_their_styles(if is_lead(g) { s.with_body(items, Some(who)) } else { items }, &real);
         bed::get_dressed(g, s.lead);
         if s.trial.is_none() {
             self.lift(&mut s, g, &real);
@@ -997,6 +1037,7 @@ impl Dresser {
             earlier,
             rivals,
             was_short: false,
+            was_bare: false,
             was_on: false,
             on,
             look_at: at + STEP_MS * 2,
@@ -1034,11 +1075,31 @@ impl Dresser {
         // Can't be told right now.
         let Some(on) = s.on(g, &p, who) else { return now < at + STREAM_MS };
         let w = s.wardrobe.clone();
+        // What of a body the clothes push off by the game's rules is not missing.
+        let covered = match s.sent.as_ref().filter(|x| x.items.iter().any(|i| !on.contains(i))) {
+            Some(x) => s.covered(&x.items),
+            None => Vec::new(),
+        };
         let Some(x) = s.sent.as_mut() else { return false };
-        let outcome = outcome(&on, &x.items, &x.earlier, |a, b| x.rivals.contains(&(*a, *b)) || x.rivals.contains(&(*b, *a)));
+        x.items = as_they_are(core::mem::take(&mut x.items), &on, |h| w.is_listed(h));
+        let want: Vec<Item> = x.items.iter().copied().filter(|i| on.contains(i) || !covered.contains(i)).collect();
+        let outcome = outcome(&on, &want, &x.earlier, |a, b| x.rivals.contains(&(*a, *b)) || x.rivals.contains(&(*b, *a)));
         x.on.clone_from(&on);
         x.was_on |= outcome == Outcome::On;
         x.look_at = now + STEP_MS * 2;
+        // All but parts of the body are on. Sending all of it again and again only makes the character flicker.
+        if let Some(lost) = only_parts(&on, &want, |h| w.is_listed(h)) {
+            let is_early = now < x.at + if x.was_bare { SURE_MS } else { SHOW_MS * 2 };
+            if is_early || now < x.at + STREAM_MS && is_crowded(&p) {
+                return true;
+            }
+            if x.tries > 0 && !core::mem::replace(&mut x.was_bare, true) {
+                fast::log_difference(&on, &want);
+                return x.again(now);
+            }
+            self.go_without(s, g, &p, lost);
+            return true;
+        }
         if outcome == Outcome::Behind {
             if now < x.at + SHOW_MS {
                 return true;
@@ -1082,9 +1143,30 @@ impl Dresser {
                     x.log_rivals(&fast::drawn(&p));
                 }
                 // However often it was sent.
-                let missing = if x.was_on || x.job.is_none() { None } else { never_came(&on, &x.items, &x.earlier, |h| w.adds_up(h) && !is_default_underwear(h)) };
+                let missing = if x.was_on || x.job.is_none() { None } else { never_came(&on, &want, &x.earlier, |h| w.adds_up(h) && !is_default_underwear(h)) };
                 missing.is_some_and(|item| self.settle(s, g, item, None))
             }
+        }
+    }
+
+    /// Parts of a body the game doesn't put on, whatever it gets: this character goes without them from now on.
+    /// Something of their own takes their place, if there is.
+    fn go_without(&self, s: &mut State, g: &Game<'_>, p: &Ped<'_>, parts: Vec<Item>) {
+        s.log_parts(p, &parts);
+        let Some(x) = s.sent.as_mut() else { return };
+        x.items.retain(|i| !parts.contains(i));
+        let (who, items) = (x.who, x.items.clone());
+        let job = x.job.as_mut().map(|job| {
+            job.items.clone_from(&items);
+            job.clone()
+        });
+        if let Some(t) = s.trial.as_mut().filter(|t| t.who == who) {
+            t.on.retain(|i| !parts.contains(i));
+            t.real.retain(|i| !parts.contains(i));
+        }
+        s.lack(who, parts.into_iter());
+        if let Some(job) = job.filter(|j| j.is_for != For::Trial) {
+            s.note(g, &job);
         }
     }
 
@@ -1203,6 +1285,10 @@ impl Dresser {
         }
         let (mut items, what) = edit(&s, &real, model)?;
         if let Some(female) = female_lead(model) {
+            // Only the way back to their own clothes ends what is borrowed.
+            if is_for == For::Good {
+                items = s.with_body(items, Some(who));
+            }
             items = s.wardrobe.with_underwear(items, female);
         }
         let items = in_their_styles(items, &real);
@@ -1585,7 +1671,97 @@ fn never_came(on: &[Item], want: &[Item], earlier: &[Vec<Item>], counts: impl Fn
     want.iter().filter(is_off).find(|i| !was_before(i) && counts(i.hash)).copied()
 }
 
+/// What is missing of `want`, if all of that are parts of a body, and nothing is on that shouldn't be. `is_choice`
+/// tells which pieces the player can choose in the menu.
+fn only_parts(on: &[Item], want: &[Item], is_choice: impl Fn(u32) -> bool) -> Option<Vec<Item>> {
+    let lost: Vec<Item> = want.iter().copied().filter(|i| !on.contains(i)).collect();
+    let is_fine = !lost.is_empty() && lost.iter().all(|i| !is_choice(i.hash)) && on.iter().all(|i| want.contains(i));
+    is_fine.then_some(lost)
+}
+
+/// `items` with all that is borrowed among them, each part in place of others of its kind, and with one of `own`
+/// where nothing of its kind is left. What this body does without (`lacks`) stays out. `kinds_of` tells the kinds
+/// of pieces, as far as the game has them.
+fn with_body(
+    mut items: Vec<Item>,
+    lent: &[(Item, u32)],
+    own: &[(Item, u32)],
+    lacks: &[Item],
+    kinds_of: impl Fn(&[u32]) -> Vec<Option<u32>>,
+) -> Vec<Item> {
+    let is_out = |i: &Item| lacks.iter().any(|l| l.hash == i.hash);
+    let has = |i: &Item| items.iter().any(|o| o.hash == i.hash);
+    let is_there = |kind: u32| lent.iter().chain(own).any(|p| p.1 == kind && has(&p.0));
+    if lent.iter().all(|p| is_out(&p.0) || has(&p.0)) && own.iter().all(|p| is_there(p.1)) {
+        return items;
+    }
+    let known = |i: &Item| lent.iter().chain(own).find(|p| p.0.hash == i.hash).map(|p| p.1);
+    let found = kinds_of(&items.iter().map(|i| i.hash).collect::<Vec<_>>());
+    let mut kinds: Vec<Option<u32>> = items.iter().zip(found).map(|(i, k)| k.or_else(|| known(i))).collect();
+    let missing: Vec<(Item, u32)> = lent.iter().copied().filter(|p| !is_out(&p.0) && !items.iter().any(|i| i.hash == p.0.hash)).collect();
+    for at in (0..items.len()).rev() {
+        let is_lent = lent.iter().any(|p| p.0.hash == items[at].hash);
+        if !is_lent && missing.iter().any(|p| Some(p.1) == kinds[at]) {
+            items.remove(at);
+            kinds.remove(at);
+        }
+    }
+    for (item, kind) in missing {
+        items.push(item);
+        kinds.push(Some(kind));
+    }
+    // Without any of them it is not known what this is.
+    if own.iter().any(|p| kinds.contains(&Some(p.1))) {
+        let gone = own.iter().filter(|p| !kinds.contains(&Some(p.1)) && !is_out(&p.0));
+        items.extend(gone.map(|p| p.0));
+    }
+    items
+}
+
 impl State {
+    /// `items` with all that belongs to the body of the main character the player is.
+    fn with_body(&self, items: Vec<Item>, who: Option<ScriptHandle>) -> Vec<Item> {
+        let lacks = if who.is_some() && self.lacks.0 == who { &self.lacks.1[..] } else { &[] };
+        with_body(items, &self.lent, &self.own, lacks, catalog::kinds_of)
+    }
+
+    /// The kind of each of these pieces, by the game's rules.
+    fn kinds_in(&self, items: &[Item]) -> Vec<Option<u32>> {
+        let known = |i: &Item| self.lent.iter().chain(&self.own).find(|p| p.0.hash == i.hash).map(|p| p.1);
+        let found = catalog::kinds_of(&items.iter().map(|i| i.hash).collect::<Vec<_>>());
+        items.iter().zip(found).map(|(i, k)| self.kind_of(*i).or(k).or_else(|| known(i))).collect()
+    }
+
+    /// The parts of a body among `items` that the game leaves out by its rules, because something else among
+    /// them pushes them off.
+    fn covered(&self, items: &[Item]) -> Vec<Item> {
+        let is_part = |i: &Item| !self.wardrobe.is_listed(i.hash);
+        if !self.knows_rules || !items.iter().any(is_part) {
+            return Vec::new();
+        }
+        let kinds = self.kinds_in(items);
+        let all: BTreeSet<u32> = kinds.iter().flatten().copied().collect();
+        // One piece is not in its own way.
+        let pushed: BTreeSet<u32> = all.iter().flat_map(|k| self.rules.list(*k).into_iter().filter(move |p| p != k)).collect();
+        items.iter().zip(&kinds).filter(|(i, k)| is_part(i) && k.is_some_and(|k| pushed.contains(&k))).map(|(i, _)| *i).collect()
+    }
+
+    /// Writes to the log all there is to know about parts of a body that don't go on.
+    fn log_parts(&self, p: &Ped<'_>, parts: &[Item]) {
+        let on: Vec<Item> = fast::having(p, |_| true).into_iter().map(|hash| Item { hash, variant: 0 }).collect();
+        let (kinds, wanted) = (self.kinds_in(&on), self.kinds_in(parts));
+        let names = |all: &mut dyn Iterator<Item = u32>| all.map(|h| format!("{h:08X}")).collect::<Vec<_>>().join(" ");
+        for (part, kind) in parts.iter().zip(wanted) {
+            let kind = kind.unwrap_or_default();
+            let same = names(&mut on.iter().zip(&kinds).filter(|x| *x.1 == Some(kind)).map(|x| x.0.hash));
+            let by: BTreeSet<u32> = kinds.iter().flatten().copied().filter(|k| *k != kind && self.rules.list(*k).contains(&kind)).collect();
+            let by = names(&mut by.into_iter());
+            let (is_there, has_shape) = (catalog::lists(&[part.hash]), catalog::shape(part.hash, part.variant).is_some());
+            let (hash, queue) = (part.hash, fast::queue(p).map(|q| q.len()));
+            viper::log!("{hash:08X} of kind {kind:08X} doesn't go on; on of that kind: [{same}], pushed by [{by}], listed: {is_there}, has a shape: {has_shape}, outfits waiting: {queue:?}");
+        }
+    }
+
     /// Stops the change on its way, and gives the number of the next one.
     fn next_job(&mut self) -> u64 {
         self.job += 1;
@@ -1642,7 +1818,8 @@ impl State {
         let sent = sent.flat_map(|x| x.on.iter().chain(&x.items).chain(x.earlier.iter().rev().flatten()));
         let tried = self.trial.iter().filter(|t| t.who == who).flat_map(|t| t.on.iter().chain(&t.real));
         let dressed = self.dressed.iter().filter(|d| d.0 == who).flat_map(|d| &d.1);
-        let mut on = fast::on(g, ped, sent.chain(tried).chain(dressed))?;
+        let lent = self.lent.iter().map(|p| &p.0);
+        let mut on = fast::on(g, ped, sent.chain(tried).chain(dressed).chain(lent))?;
         // A second chain or ring the mod did not just put on, as after loading, counts too: else
         // saving the look would leave it out, and putting the kept clothes on would take it off.
         for (hash, variant) in fast::styles_on(ped) {
@@ -1954,6 +2131,51 @@ mod tests {
         assert_eq!(after(&[i(0), i(1), i(2), Item { hash: 3, variant: 2 }], &jacket), None);
         assert_eq!(after(&[i(0), i(2)], &own), None);
         assert_eq!(after(&own, &[&own[..], &[i(20)]].concat()), None);
+    }
+
+    /// A head (1), the halves of a body (2, 3) and of another one (12, 13), and clothes from 20 on. The kind of a
+    /// piece is its last digit.
+    fn body(hash: u32) -> (Item, u32) {
+        (Item { hash, variant: 1 }, hash % 10)
+    }
+
+    #[test]
+    fn what_is_borrowed_goes_along_with_every_change() {
+        let i = |hash| Item { hash, variant: 1 };
+        let kinds = |all: &[u32]| all.iter().map(|h| Some(h % 10)).collect::<Vec<_>>();
+        let (own, lent) = ([body(1), body(2), body(3)], [body(12), body(13)]);
+        let hashes = |all: Vec<Item>| all.iter().map(|i| i.hash).collect::<Vec<_>>();
+        // The halves got lost, or the character's own are on.
+        for on in [vec![i(1), i(25), i(26)], vec![i(1), i(2), i(3), i(25), i(26)]] {
+            assert_eq!(hashes(with_body(on, &lent, &own, &[], kinds)), [1, 25, 26, 12, 13]);
+        }
+        // Nothing is wrong: nothing changes, not even the order.
+        let fine = vec![i(12), i(1), i(13), i(25)];
+        assert_eq!(with_body(fine.clone(), &lent, &own, &[], |_| unreachable!()), fine);
+        // A half that doesn't go on leaves the character's own in place, or gets it back.
+        let without = |on: Vec<Item>, lacks: &[Item]| hashes(with_body(on, &lent, &own, lacks, kinds));
+        assert_eq!(without(vec![i(1), i(2), i(13), i(25)], &[i(12)]), [1, 2, 13, 25]);
+        assert_eq!(without(vec![i(1), i(13), i(25)], &[i(12)]), [1, 13, 25, 2]);
+        assert_eq!(without(vec![i(1), i(13), i(25)], &[i(12), i(2)]), [1, 13, 25], "neither of them goes on");
+        // With nothing borrowed, nobody goes without legs.
+        assert_eq!(hashes(with_body(vec![i(1), i(2), i(25)], &[], &own, &[], kinds)), [1, 2, 25, 3]);
+        // It isn't known what this is.
+        assert_eq!(hashes(with_body(vec![i(25)], &[], &own, &[], |all| all.iter().map(|_| None).collect())), [25]);
+    }
+
+    #[test]
+    fn a_body_that_lacks_a_part_is_not_dressed_again_and_again() {
+        let i = |hash| Item { hash, variant: 1 };
+        let want = vec![i(1), i(12), i(13), i(25)];
+        let is_choice = |h: u32| h >= 20;
+        assert_eq!(only_parts(&[i(1), i(25)], &want, is_choice), Some(vec![i(12), i(13)]));
+        assert_eq!(only_parts(&want, &want, is_choice), None, "all of it is on");
+        assert_eq!(only_parts(&[i(1), i(12), i(13)], &want, is_choice), None, "clothes are missing");
+        assert_eq!(only_parts(&[i(1), i(25), i(26)], &want, is_choice), None, "something else is still on");
+        // The game picked the style by itself.
+        let other = Item { hash: 12, variant: 9 };
+        assert_eq!(as_they_are(want.clone(), &[i(1), other], is_choice), [i(1), other, i(13), i(25)]);
+        assert_eq!(as_they_are(want.clone(), &[Item { hash: 25, variant: 9 }], is_choice), want, "clothes are a choice");
     }
 
     #[test]

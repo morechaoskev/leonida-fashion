@@ -637,6 +637,23 @@ pub fn code_is<const N: usize>(rva: u32, want: &[u8; N]) -> bool {
     Mem::default().get::<[u8; N]>(game_addr(rva)) == Some(*want)
 }
 
+/// Whether the function at `rva` is the one that starts with `want`, for calling it. Larp More Better
+/// puts code of its own in place of a few functions, which does the same: then there is a jump to it.
+pub fn is_callable<const N: usize>(rva: u32, want: &[u8; N]) -> bool {
+    code_is(rva, want) || leads_to_code(&mut Mem::default(), game_addr(rva))
+}
+
+/// Whether the code at `at` is a jump to other code.
+fn leads_to_code(m: &mut Mem, at: usize) -> bool {
+    let far = |by: [u8; 4], len: usize| at.wrapping_add(len).wrapping_add_signed(i32::from_le_bytes(by) as isize);
+    let to = match m.get::<[u8; 6]>(at) {
+        Some([0xE9, a, b, c, d, _]) => far([a, b, c, d], 5),
+        Some([0xFF, 0x25, a, b, c, d]) => m.get(far([a, b, c, d], 6)).unwrap_or(0),
+        _ => return false,
+    };
+    sys::query(to).is_some_and(|r| r.executable())
+}
+
 /// A sum of `N` bytes of the game's code (64-bit FNV-1a), for what is too long to write down here.
 pub fn code_sum<const N: usize>(rva: u32) -> Option<u64> {
     let code = Mem::default().get::<[u8; N]>(game_addr(rva))?;

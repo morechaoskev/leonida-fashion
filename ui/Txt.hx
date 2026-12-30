@@ -4,9 +4,6 @@ import flash.text.TextField;
 import flash.text.TextFormat;
 import flash.text.TextFormatAlign;
 
-@:font("Title.ttf", " -~ …")
-class TitleFont extends Font {}
-
 @:font("Text.ttf", " -~ -ſ–-—‘-„•…‹-›Ơ-ưȘ-ț΄-ώЀ-џҐ-ґẠ-ỹ←-↓")
 class TextFont extends Font {}
 
@@ -21,19 +18,16 @@ class Txt {
 	/** The size brands' names are written in. */
 	public static inline var LOGO = 30;
 
-	static var title:String;
 	static var medium:String;
 	static var bold:String;
 	static var icons:String;
 	static var brands:String;
 
 	public static function register() {
-		Font.registerFont(TitleFont);
 		Font.registerFont(TextFont);
 		Font.registerFont(BoldFont);
 		Font.registerFont(IconFont);
 		Font.registerFont(BrandData.BrandFont);
-		title = new TitleFont().fontName;
 		medium = new TextFont().fontName;
 		bold = new BoldFont().fontName;
 		icons = new IconFont().fontName;
@@ -48,11 +42,6 @@ class Txt {
 		t.height = size * 1.7;
 		parent.addChild(t);
 		return t;
-	}
-
-	/** Wide letters for what is always there: Latin only. */
-	public static function caps(p:Sprite, size:Int, align:TextFormatAlign):TextField {
-		return make(p, title, size, align);
 	}
 
 	public static function text(p:Sprite, size:Int, align:TextFormatAlign):TextField {

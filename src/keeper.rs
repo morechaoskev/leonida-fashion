@@ -23,11 +23,11 @@ use crate::bed::{self, Now, Rest};
 use crate::catalog;
 use crate::dress::{self, Answer, Dresser, LEADS};
 use crate::fast;
-use crate::guise::{Fetched, Guise};
+use crate::guise::{self, Fetched, Guise};
 use crate::names::capital;
 use crate::people::{self, People, NAMES};
 use crate::settings::{Keep, Settings};
-use crate::wardrobe::Wardrobe;
+use crate::wardrobe::{Group, Limit, Wardrobe};
 
 const WHO: [&str; 2] = ["character.0", "character.1"];
 const LOOK: &str = "look.";
@@ -134,6 +134,12 @@ const ROOM: f32 = 12.0;
 /// Hair that is gone for this long is put back, with a longer break after every time.
 const GONE_MS: u64 = 2_000;
 const HAIR_TRIES: u8 = 6;
+/// The game can keep the hair of a main character off somebody else's face for good.
+const LENT_HAIR_TRIES: u8 = 2;
+/// The clothes that come along to another character go on this long after that one is there, and wait this long at
+/// the most for a body to go on.
+const CARRY_MS: u64 = 1_000;
+const CARRY_MAX_MS: u64 = 12_000;
 /// The game dresses the bodies it makes. One that is still bare after this gets the kept clothes.
 const BARE_MS: u64 = 6_000;
 /// A story part that needs the main character's own body is over after this long, or once the
@@ -393,7 +399,7 @@ struct Lost {
 impl Lost {
     /// Whether to do something about it now. Every break is twice as long as the one before, so what
     /// had no room while the game was busy comes back later.
-    fn step(&mut self, now: u64, is_gone: bool) -> bool {
+    fn step(&mut self, now: u64, is_gone: bool, tries: u8) -> bool {
         if !is_gone {
             self.gone = None;
             if now.saturating_sub(*self.fine.get_or_insert(now)) >= CALM_MS {
@@ -403,7 +409,7 @@ impl Lost {
         }
         self.fine = None;
         let since = *self.gone.get_or_insert(now);
-        if now < since + GONE_MS || now < self.next || self.tries == HAIR_TRIES {
+        if now < since + GONE_MS || now < self.next || self.tries >= tries {
             return false;
         }
         self.tries += 1;
@@ -429,6 +435,8 @@ struct State {
     hair: Lost,
     unseen: Lost,
     seen: dress::Seen,
+    /// What the game last took off and put on by itself, for the log.
+    changes: (Vec<u32>, Vec<u32>),
     /// Since when the player has been in control after the start, until that start is a good one.
     trying: Option<u64>,
     started: bool,
@@ -467,7 +475,7 @@ impl State {
     /// Another body, or the same one built again.
     fn anew(&mut self, now: u64) {
         self.watch = self.watch.anew(now);
-        (self.hair, self.unseen, self.seen) = Default::default();
+        (self.hair, self.unseen, self.seen, self.changes) = Default::default();
         self.extras.anew();
     }
 
@@ -519,6 +527,19 @@ fn read_saved(looks: &[(String, String)], names: &[(String, String)]) -> Outfits
         all.put(Saved { model, n, name, items: read_look(look) });
     }
     all
+}
+
+fn hashes(all: &[u32]) -> String {
+    match all {
+        [] => "nothing".to_string(),
+        _ => all.iter().map(|h| format!("{h:08X}")).collect::<Vec<_>>().join(" "),
+    }
+}
+
+/// What of `want` is not on, and what else is.
+fn differences(want: &[Item], on: &[Item]) -> (Vec<u32>, Vec<u32>) {
+    let without = |all: &[Item], these: &[Item]| all.iter().map(|i| i.hash).filter(|h| !these.iter().any(|t| t.hash == *h)).collect();
+    (without(want, on), without(on, want))
 }
 
 /// Whether something wanted is not on, and everything else that is on is only what the game puts on
@@ -829,6 +850,8 @@ impl Keeper {
         // Ask who the main character is while it can be told.
         let lead = people.lead(g, self.kept());
         dresser.set_lead(lead);
+        let (lent, own) = people::model_now(g).and_then(people::lead_of).map(|l| guise.parts(l)).unwrap_or_default();
+        dresser.set_lent(lent, own);
         // In bed the game's own clothes are on, whatever goes on over them.
         {
             let mut s = self.0.borrow_mut();
@@ -884,6 +907,10 @@ impl Keeper {
         if missing.is_none() && !w.is_whole(&on, is_lead) && (is_lead || is_new) {
             return;
         }
+        if missing.is_none() && people.carries() {
+            self.carry(g, w, people, dresser, model, look.as_deref().unwrap_or(&on));
+            return;
+        }
         // Somebody else's face or body goes on with the clothes, so it has to be loaded first. It stays
         // on whether the clothes are kept or not.
         let me = lead.filter(|_| is_lead && missing.is_none());
@@ -930,6 +957,11 @@ impl Keeper {
         if right == Some(false) {
             let is_lost = want.as_ref().is_some_and(|want| only_lost(w, &on, want));
             let mut s = self.0.borrow_mut();
+            let change = differences(want.as_deref().unwrap_or_default(), &on);
+            if s.changes != change {
+                viper::log!("other clothes than kept: {} off, {} on", hashes(&change.0), hashes(&change.1));
+                s.changes = change;
+            }
             s.watch.wake(is_lost, keep);
             if has_come && is_lost {
                 s.watch.hurry(now);
@@ -939,13 +971,13 @@ impl Keeper {
         // Once the clothes are fine, or are left as they are.
         let is_settled = right == Some(true) || self.0.borrow().watch.done;
         if let Some(look) = look.filter(|_| step == Step::Nothing && is_settled && missing.is_none() && settings.keep_clothes != Keep::Off) {
-            self.find_losses(g, now, &look, dresser);
+            self.find_losses(g, now, &look, dresser, if borrows { LENT_HAIR_TRIES } else { HAIR_TRIES });
         }
         match step {
             Step::Nothing => {}
             Step::Become(who) => {
                 viper::log!("the game made {} again; back to {}", people::name_of(model), people::name_of(who));
-                if let Err(why) = people.turn_into(g, dresser, who, self.kept()) {
+                if let Err(why) = people.turn_into(g, dresser, who, self.kept(), false) {
                     viper::log!("not now: {why}");
                 }
             }
@@ -1015,18 +1047,42 @@ impl Keeper {
         }
     }
 
+    /// Puts the clothes the player had on before they became this one over `base`, as far as they fit.
+    fn carry(&self, g: &Game<'_>, w: &Wardrobe, people: &People, dresser: &Dresser, model: Model, base: &[Item]) {
+        let age = g.now_ms().saturating_sub(self.0.borrow().watch.since);
+        if age < CARRY_MS {
+            return;
+        }
+        let limit = Limit { female: dress::is_female(g), upto: Group::Npc };
+        // Jason and Lucia have usual bodies, and those go on by themselves.
+        let halves = match people::lead_of(model) {
+            Some(_) => Some(Vec::new()),
+            None => guise::halves(model, base),
+        };
+        let items = w.with_carried(base, &people.carried(), limit, halves.as_deref());
+        viper::log!("{} keeps the clothes on (usual body: {}): {}", people::name_of(model), halves.is_some(), write_look(&items));
+        match dresser.disguise(g, "Your clothes", items) {
+            Err(why) if age < CARRY_MAX_MS => viper::log!("not now: {why}"),
+            Err(why) => {
+                viper::log!("they don't go on: {why}");
+                people.drop_carried();
+            }
+            Ok(()) => people.drop_carried(),
+        }
+    }
+
     /// The game can lose hair or stop showing something at any time, like when a lot of traffic takes
     /// up its memory. Puts that back.
-    fn find_losses(&self, g: &Game<'_>, now: u64, look: &[Item], dresser: &Dresser) {
+    fn find_losses(&self, g: &Game<'_>, now: u64, look: &[Item], dresser: &Dresser, tries: u8) {
         let mut s = self.0.borrow_mut();
         let s = &mut *s;
         let Some(lost) = dresser.losses(g, look, &mut s.seen) else { return };
-        let list = |all: &mut dyn Iterator<Item = u32>| all.map(|h| format!("{h:08X}")).collect::<Vec<_>>().join(" ");
-        let done = if s.hair.step(now, !lost.hair.is_empty()) {
-            viper::log!("hair is gone: {}; putting it back ({})", list(&mut lost.hair.iter().map(|i| i.hash)), s.hair.tries);
+        let done = if s.hair.step(now, !lost.hair.is_empty(), tries) {
+            let gone: Vec<u32> = lost.hair.iter().map(|i| i.hash).collect();
+            viper::log!("hair is gone: {}; putting it back ({})", hashes(&gone), s.hair.tries);
             dresser.restore_hair(g, &lost)
-        } else if s.unseen.step(now, !lost.unseen.is_empty()) {
-            viper::log!("not drawn any more: {}; putting it on anew ({})", list(&mut lost.unseen.iter().copied()), s.unseen.tries);
+        } else if s.unseen.step(now, !lost.unseen.is_empty(), HAIR_TRIES) {
+            viper::log!("not drawn any more: {}; putting it on anew ({})", hashes(&lost.unseen), s.unseen.tries);
             // What is off after that is put back on like anything the game took off.
             s.watch.done = false;
             dresser.drop_unseen(g, &lost)
@@ -1093,6 +1149,8 @@ pub const LAYERS: Trial = Trial("trying.layers");
 pub const BODY: Trial = Trial("trying.body");
 /// Somebody else's face or body.
 pub const FACE: Trial = Trial("trying.face");
+/// The lips that open while grills are picked.
+pub const MOUTH: Trial = Trial("trying.mouth");
 /// After this long the part has shown that it works.
 const TRIAL_MS: u64 = 5_000;
 
@@ -1409,13 +1467,15 @@ mod tests {
     #[test]
     fn lost_hair_comes_back_with_longer_and_longer_breaks() {
         let mut l = Lost::default();
-        let times: Vec<u64> = (0..1_000).map(|i| i * EVERY_MS).filter(|t| l.step(*t, true)).collect();
+        let times: Vec<u64> = (0..1_000).map(|i| i * EVERY_MS).filter(|t| l.step(*t, true, HAIR_TRIES)).collect();
         assert_eq!(times, [2_000, 8_000, 20_000, 44_000, 92_000, 188_000]);
         // Once it has stayed for a while, it can get lost again.
         let from = 600_000;
-        assert!((0..=CALM_MS / EVERY_MS).all(|i| !l.step(from + i * EVERY_MS, false)));
-        assert!(!l.step(from + CALM_MS + 500, true));
-        assert!(l.step(from + CALM_MS + 500 + GONE_MS, true));
+        assert!((0..=CALM_MS / EVERY_MS).all(|i| !l.step(from + i * EVERY_MS, false, HAIR_TRIES)));
+        assert!(!l.step(from + CALM_MS + 500, true, HAIR_TRIES));
+        assert!(l.step(from + CALM_MS + 500 + GONE_MS, true, HAIR_TRIES));
+        let mut l = Lost::default();
+        assert_eq!((0..1_000).filter(|i| l.step(i * EVERY_MS, true, LENT_HAIR_TRIES)).count(), 2);
     }
 
     #[test]

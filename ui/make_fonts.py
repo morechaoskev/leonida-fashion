@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the fonts of the screen from the fonts' own files (needs fontTools and skia-pathops):
 
-    python3 make_fonts.py <folder with Unbounded[wght].ttf and Manrope[wght].ttf> <@phosphor-icons/web/src>
+    python3 make_fonts.py <Inter[opsz,wght].ttf> <@phosphor-icons/web/src>
 
 The game's movie player needs plain TrueType fonts, so the variable ones are cut at one weight. The
 icons are put on letters: the movie draws an icon by writing its letter in the icon font.
@@ -25,8 +25,17 @@ ICONS = {
 }
 
 
+# How far lines reach above and below the letters' foot, in sizes. The screen was laid out with these.
+ABOVE, BELOW = 1.066, 0.3
+
+
 def static(path, where, out, name, chars):
     font = instancer.instantiateVariableFont(TTFont(path), where, inplace=False)
+    em, line, old = font["head"].unitsPerEm, font["hhea"], font["OS/2"]
+    line.ascent = old.sTypoAscender = old.usWinAscent = round(ABOVE * em)
+    old.usWinDescent = round(BELOW * em)
+    line.descent = old.sTypoDescender = -old.usWinDescent
+    line.lineGap = old.sTypoLineGap = 0
     options = subset.Options(layout_features=[], name_IDs=[1, 2, 4, 6], notdef_outline=True, hinting=False)
     cut = subset.Subsetter(options)
     cut.populate(unicodes=chars)
@@ -118,13 +127,11 @@ def ranges(*pairs):
 
 
 def main():
-    fonts, phosphor = sys.argv[1:3]
-    find = lambda part: next(p for p in glob.glob(f"{glob.escape(fonts)}/*") if part in p)
+    inter, phosphor = sys.argv[1:3]
     latin = ranges((" ", "~"), ("\u00a0", "\u017f"), ("\u2013", "\u2014"), ("\u2018", "\u201e"), ("\u2022", "\u2022"), ("\u2026", "\u2026"), ("\u2039", "\u203a"))
     rest = ranges(("\u01a0", "\u01b0"), ("\u0218", "\u021b"), ("\u0384", "\u03ce"), ("\u0400", "\u045f"), ("\u0490", "\u0491"), ("\u1ea0", "\u1ef9"), ("\u2190", "\u2193"))
-    static(find("Unbounded["), {"wght": 700}, "Title.ttf", "Wardrobe Title", ranges((" ", "~")) + [0xA0, 0x2026])
-    static(find("Manrope["), {"wght": 600}, "Text.ttf", "Wardrobe Text", latin + rest)
-    static(find("Manrope["), {"wght": 800}, "Bold.ttf", "Wardrobe Bold", latin + rest)
+    static(inter, {"opsz": 18, "wght": 500}, "Text.ttf", "Wardrobe Text", latin + rest)
+    static(inter, {"opsz": 26, "wght": 660}, "Bold.ttf", "Wardrobe Bold", latin + rest)
     icons(phosphor, "Icons.ttf")
 
 

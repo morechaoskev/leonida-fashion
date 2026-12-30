@@ -146,6 +146,27 @@ impl Fit {
     }
 }
 
+/// The halves of the body of somebody who isn't Jason or Lucia, if it is a usual one: what is made for those two
+/// fits it then. `on` is what they wear. The game names the halves only while clothes don't hide them, so they
+/// are looked up in the outfits too.
+pub fn halves(model: Model, on: &[Item]) -> Option<Vec<Item>> {
+    let none = Lent::default();
+    let of = |items: &[Item]| -> Option<Vec<Part>> {
+        let parts = parts_of(items, &none);
+        let halves: Vec<Part> = [UPPER, LOWER].iter().filter_map(|k| parts.iter().find(|p| p.kind == *k)).copied().collect();
+        (halves.len() == 2).then_some(halves)
+    };
+    let head = parts_of(on, &none).iter().find(|p| p.kind == HEAD).map(|p| p.item.hash);
+    let outfits = || {
+        let all = sets::looks_of(model).into_iter().filter_map(|l| catalog::outfit(l.1));
+        let all = all.map(|o| o.iter().map(|&[hash, variant]| Item { hash, variant }).collect::<Vec<_>>());
+        // The body has the color of the head, so another one of theirs won't do.
+        all.filter(|o| o.iter().any(|i| Some(i.hash) == head)).find_map(|o| of(&o))
+    };
+    let halves = of(on).or_else(outfits)?;
+    (Fit::of(&body_models(&halves), false) == Fit::All).then(|| items_of(&halves))
+}
+
 fn body_models(parts: &[Part]) -> Vec<u64> {
     let body: Vec<[u32; 2]> = parts.iter().filter(|p| p.kind == UPPER || p.kind == LOWER).map(|p| [p.item.hash, p.item.variant]).collect();
     catalog::models_of(&body).into_iter().flatten().collect()
@@ -285,10 +306,20 @@ impl Lent {
         self.face.as_ref()?.parts.iter().find(|p| p.kind == HEAD).map(|p| p.item.hash)
     }
 
-    /// Whether everything a body can't do without is on.
-    fn is_on(&self, on: &[Item]) -> bool {
-        let needed = self.loans().flat_map(|l| &l.1.parts).filter(|p| NEEDED.contains(&p.kind));
-        needed.into_iter().all(|p| on.iter().any(|i| i.hash == p.item.hash))
+    /// Whether everything a body can't do without is on: of the face, and of the body. `out` has the pieces that
+    /// the game doesn't put on at all, `covered` those the clothes hide. One of them has to be there in the end.
+    fn is_on(&self, on: &[Item], out: &[u32], covered: &[u32]) -> (bool, bool) {
+        let of = |loan: Option<&Loan>| {
+            let needed: Vec<u32> = loan.iter().flat_map(|l| &l.parts).filter(|p| NEEDED.contains(&p.kind)).map(|p| p.item.hash).collect();
+            let shows = |h: &u32| on.iter().any(|i| i.hash == *h) || covered.contains(h);
+            needed.iter().all(|h| shows(h) || out.contains(h)) && (needed.is_empty() || needed.iter().any(shows))
+        };
+        (of(self.face.as_ref()), of(self.body.as_ref()))
+    }
+
+    /// What of others is on that is no choice of the wardrobe, each piece with its kind.
+    fn fixed(&self) -> Vec<(Item, u32)> {
+        self.loans().flat_map(|l| &l.1.parts).filter(|p| !is_chosen(p.kind)).map(|p| (p.item, p.kind)).collect()
     }
 
     /// `on` with what is borrowed in place of the player's own.
@@ -573,13 +604,22 @@ impl Guise {
         !self.0.borrow().lent[lead].is_empty()
     }
 
+    /// What this main character has from others that is no choice of the wardrobe, and their own head and halves
+    /// of a body for when that doesn't go on, each piece with its kind.
+    pub fn parts(&self, lead: usize) -> (Vec<(Item, u32)>, Vec<(Item, u32)>) {
+        let own = OWN[lead].iter().filter(|o| [HEAD, UPPER, LOWER].contains(&o.1));
+        (self.0.borrow().lent[lead].fixed(), own.map(|&(hash, kind)| (Item { hash, variant: OWN_STYLE }, kind)).collect())
+    }
+
     /// Whether a change is on its way that nothing else should get into.
     pub fn is_busy(&self) -> bool {
         self.0.borrow().coming.is_some()
     }
 
-    /// Takes the face, the body or all of somebody for the main character the player is.
-    pub fn borrow(&self, g: &Game<'_>, w: &Rc<Wardrobe>, dresser: &Dresser, who: u16, what: What) -> Answer {
+    /// Takes the face, the body or all of somebody for the main character the player is. `keeps`: the clothes they
+    /// have on now stay on.
+    #[allow(clippy::too_many_arguments)]
+    pub fn borrow(&self, g: &Game<'_>, w: &Rc<Wardrobe>, dresser: &Dresser, who: u16, what: What, keeps: bool) -> Answer {
         people::ready(g)?;
         let lead = people::model_now(g).and_then(people::lead_of).ok_or("be Jason or Lucia again first")?;
         let model = people::model_of(who);
@@ -614,7 +654,7 @@ impl Guise {
                     return Ok(());
                 }
                 let theirs = catalog::outfit(outfit).unwrap_or_default();
-                if let Err(why) = me.put_on(g, &w, &dresser, lead, of, what, &theirs, job) {
+                if let Err(why) = me.put_on(g, &w, &dresser, lead, of, what, keeps, &theirs, job) {
                     me.0.borrow_mut().coming = None;
                     me.free_later(g);
                     dress::tell(g, &why);
@@ -627,7 +667,7 @@ impl Guise {
 
     /// The look is loaded: dresses the player in it.
     #[allow(clippy::too_many_arguments)]
-    fn put_on(&self, g: &Game<'_>, w: &Rc<Wardrobe>, dresser: &Dresser, lead: usize, of: Source, what: What, theirs: &[[u32; 2]], job: u32) -> Answer {
+    fn put_on(&self, g: &Game<'_>, w: &Rc<Wardrobe>, dresser: &Dresser, lead: usize, of: Source, what: What, keeps: bool, theirs: &[[u32; 2]], job: u32) -> Answer {
         if theirs.is_empty() {
             return Err("this look didn't load; try again, or another one of theirs".to_string());
         }
@@ -647,6 +687,8 @@ impl Guise {
         }
         let on = parts_of(&dresser.worn(g).items, &before);
         let swaps = |new, old| w.swaps(new, old);
+        // Somebody with nothing on has nothing to keep.
+        let keeps = keeps && on.iter().any(|p| w.is_garment(p.kind));
         let mut after = before.clone();
         if before.is_empty() {
             after.own = on.iter().filter(|p| p.group() != Group::Carried).copied().collect();
@@ -658,7 +700,9 @@ impl Guise {
             _ => Extent::Part,
         };
         let some = |parts: Vec<Part>| (!parts.is_empty()).then_some(Loan { of, extent, parts });
-        let mut now = before.without(&on, what != What::Body, what != What::Face, swaps);
+        // Clothes that came with an earlier look are the player's by now.
+        let from = if keeps { Lent { given: Vec::new(), ..before.clone() } } else { before.clone() };
+        let mut now = from.without(&on, what != What::Body, what != What::Face, swaps);
         if what != What::Body {
             after.face = some(face);
             after.height = 0;
@@ -668,7 +712,7 @@ impl Guise {
             after.given.clear();
         }
         // Somebody with nothing on takes nothing away.
-        if clothes.iter().any(|p| w.is_garment(p.kind)) {
+        if !keeps && clothes.iter().any(|p| w.is_garment(p.kind)) {
             now.retain(|p| !matches!(p.group(), Group::Clothes | Group::Weather | Group::Other));
             after.given = clothes.clone();
             now.extend(clothes);
@@ -682,7 +726,8 @@ impl Guise {
             (What::Body, _) => format!("The body of {name}"),
         };
         let list = now.iter().map(|p| format!("{:08X}:{:08X}", p.item.hash, p.kind)).collect::<Vec<_>>().join(" ");
-        viper::log!("{says} ({fit:?}) on {own}: {list}");
+        let whose = if keeps { "their own clothes stay" } else { "with the clothes" };
+        viper::log!("{says} ({fit:?}) on {own}, {whose}: {list}");
         keeper::FACE.run(g, || true);
         dresser.disguise(g, &says, items_of(&now))?;
         {
@@ -729,6 +774,8 @@ impl Guise {
             What::Face => "Your own face",
             What::Body => "Your own body",
         };
+        let list = now.iter().map(|p| format!("{:08X}:{:08X}", p.item.hash, p.kind)).collect::<Vec<_>>().join(" ");
+        viper::log!("{says} on {}: {list}", NAMES[lead]);
         dresser.disguise(g, says, items_of(&now))?;
         let job = {
             let mut s = self.0.borrow_mut();
@@ -769,13 +816,21 @@ impl Guise {
                 let drawn = g.player().map(|p| fast::drawn(&p)).unwrap_or_default();
                 drawn.is_empty() || drawn.contains(&head)
             };
-            let (is_on, is_drawn) = (lent.is_on(&on), lent.head().is_none_or(is_drawn));
+            let needed: Vec<Item> = lent.loans().flat_map(|l| &l.1.parts).filter(|p| NEEDED.contains(&p.kind)).map(|p| p.item).collect();
+            let (out, covered) = dresser.absent(g, &needed);
+            let (has_face, has_body) = lent.is_on(&on, &out, &covered);
+            let (is_on, is_drawn) = (has_face && has_body, lent.head().is_none_or(is_drawn));
             if is_me && !(is_on && is_drawn) && left > 1 {
                 me.look_at(g, w.clone(), dresser.clone(), lead, before.clone(), job, left - 1);
                 return Ok(());
             }
             me.0.borrow_mut().coming = None;
-            if is_me && !is_on {
+            if is_me && has_face && !has_body && lent.face.is_some() {
+                // The face and the rest are fine.
+                viper::log!("the game doesn't put this body on {}", NAMES[lead]);
+                me.0.borrow_mut().lent[lead].body = None;
+                me.write(g, lead);
+            } else if is_me && !is_on {
                 viper::log!("the change didn't go through");
                 me.0.borrow_mut().lent[lead] = before.clone();
                 me.write(g, lead);

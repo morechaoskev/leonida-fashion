@@ -4,13 +4,15 @@
 //
 // Build: ./build.sh. Built the way of VIper's own menu movie (GPL-3.0-or-later), and with only what
 // that one uses: the game's movie player refuses large methods and ends the game over some calls
-// (reading `defaultTextFormat`, for one). So: small methods, no filters, no blend modes, no images.
+// (reading `defaultTextFormat`, for one). So: small methods, no filters, no blend modes, and only
+// the kind of images VIper's movie shows, loaded the way it does.
 // What never changes is drawn once, and a row is only drawn again if it changed.
 
 import flash.display.Sprite;
 import flash.events.Event;
 import Cards;
 import Panel;
+import Photos;
 
 class Main extends Sprite {
 	var panel:Panel;
@@ -35,6 +37,7 @@ class Main extends Sprite {
 		panel.step();
 		card.step();
 		view.step();
+		Photo.tidy(false);
 		// The panel comes in from the left.
 		var d = Panel.X - panel.x;
 		panel.x = Math.abs(d) < 0.5 ? Panel.X : panel.x + d * 0.3;
@@ -60,10 +63,16 @@ class Main extends Sprite {
 		if (on == 1 && !visible) {
 			panel.x = Panel.X - 60;
 			panel.alpha = 0;
+			panel.begin();
 			card.alpha = 0;
 			fresh = true;
 		}
 		visible = on == 1;
+		if (!visible) {
+			panel.empty();
+			card.empty();
+			Photo.tidy(true);
+		}
 		return true;
 	}
 
@@ -89,10 +98,11 @@ class Main extends Sprite {
 	 * Icon: see `Art.button`, or nothing. A label of `@` and a number is the name of that brand, the
 	 * way it writes itself. Mark: `1` worn, `2` loading, `0` neither.
 	 * `selected` is the highlighted one of them, `top` how many come before them, `count` how many
-	 * there are, `page` another number for another page.
+	 * there are, `page` another number for another page. With `photos` 1 the rows are fewer and
+	 * higher, and have one more part: the path of a photo, or nothing while there is none.
 	 */
-	@:keep public function wf_rows(text:String, selected:Int, top:Int, count:Int, page:Int):Bool {
-		panel.fill(text, selected, top, count, page);
+	@:keep public function wf_rows(text:String, selected:Int, top:Int, count:Int, page:Int, photos:Int):Bool {
+		panel.fill(text, selected, top, count, page, photos == 1);
 		return true;
 	}
 
@@ -103,7 +113,7 @@ class Main extends Sprite {
 	}
 
 	/**
-	 * The card: name ("" for no card), `category \t icon \t a letter for the color of every look`,
+	 * The card: name ("" for no card), `category \t icon \t a letter for the color of every look \t photo`,
 	 * name of the look, which one of how many, how it goes with the rest (`tone` 1 well, 2 maybe
 	 * not, 0 neither), and `mode` 1 preview, 2 worn, 3 loading, 4 not for this body.
 	 */

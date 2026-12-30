@@ -160,7 +160,9 @@ anything on, and tells you when it would be too much.
 
 It moves to the part of the body you are choosing for: shoes, neck, back of the head. Turn it, raise
 it and zoom as you like, or go through ten views with Tab. It keeps out of walls. On the first page of
-the clothes you see the whole body.
+the clothes you see the whole body. For grills it goes up to the mouth, and your character parts the lips over
+closed teeth, like for a picture: Jason, Lucia and every other adult. **Show teeth while picking grills** in the
+settings turns that off.
 
 **Smooth camera** moves it on every frame the game draws, so it is as smooth as your frame rate. The mod
 changes two places in the game's code for that while the menu is open, and changes them back when it
@@ -229,14 +231,18 @@ start, so the switch doesn't show. Some limits:
 
 **Your clothes.** What you put on is remembered for each character, and comes back after loading,
 dying and switching between Jason and Lucia. If the game drops a piece, your hair or your beard later on,
-like after a cutscene or in a lot of traffic, that goes back on within a few seconds. **Keep my clothes** has
-three ways:
+like after a cutscene or in a lot of traffic, that goes back on within a few seconds. **Bring my clothes
+back** has three ways:
 
 | | |
 |---|---|
 | **After loading** (at first) | They come back once after each loading. The game's own wardrobe works as always. |
 | **Always** | Also when the game changes your clothes while you play. If it insists three times, it wins until the next loading. |
 | **Off** | They last until the next loading. |
+
+**When you switch.** Take somebody's look or turn into somebody, and what you wear stays on, as far as it is made
+for that body: someone of the other sex or with a big body keeps their own clothes and gets your hats, jewelry and
+glasses. Turn off **Keep my clothes on when I switch** to get their clothes with them.
 
 With the first two, clothes you change in the game's own wardrobe or in a shop are replaced by the
 kept ones after the next loading. To keep them, open the menu and choose **Keep what I wear now**. Jason
@@ -271,7 +277,7 @@ keeping both characters and clothes.
 | Armor & holsters | 217 | Body armor, holsters, loadouts |
 | Badges, patches & extras | 238 | Badges, patches, pins, aprons, towels |
 
-That is what version 0.7.0 lists for game version 1.0.2.1: about 50,000 pieces, with every color of a design
+That is what version 0.9.0 lists for game version 1.0.2.1: about 50,000 pieces, with every color of a design
 counted as one. 417 of them are for big bodies. The menu shows about 8,400 rows for Jason and as many for Lucia,
 because all colors of a design share one and the other body's clothes are hidden.
 
@@ -316,7 +322,7 @@ VIper runs. If VIper has a copy of the mod as well (`viper_wardrobe_fashion.dll`
 for you are copied into this mod's own folder at the first start, so you can take it out of VIper, or
 VIper off your PC, and lose nothing.
 
-`viper_wardrobe_fashion.dll` is the same mod for VIper alone, as the VIper marketplace has it. It works
+`viper_wardrobe_fashion.dll` is the same mod for VIper alone. It is in the zip and in the VIper marketplace. It works
 only in `%LOCALAPPDATA%\VIper\mods`; in `vodka\mods` nothing starts it.
 
 ## Tested
@@ -326,9 +332,12 @@ hour before its last changes, with Jason. The looks saved under the old name cam
 and Kodak Black's chain stayed on, the sliders and ready-made bodies changed his shape, he wore the tattoos of
 three characters and then had his own again, and a saved outfit came back whole: 37 of 37 pieces. Lucia tried
 on dresses. The game kept 60 pictures a second with the menu open. An early build of v0.6.1 passed a shorter
-test. **What came after that has only passed the automatic checks so far:** clothes that stay on after rides,
-missions and the wheel, the message while you carry loot, getting dressed out of bed, the camera beside walls, and
-everything new in v0.6.2 and v0.7.0, so also somebody else's look on Jason or Lucia.
+test. In v0.8.0 the new menu and its sounds worked, and so did somebody else's look, but the character flickered
+when clothes changed. **What has only passed the automatic checks so far:** the fix for that flicker, clothes that
+stay on when you switch, the open mouth for grills, and the start in LARP More Better 0.9, which was tried on a
+stand-in for the game (all new in v0.9.0), and also clothes that stay on after
+rides, missions and the wheel, the message while you carry loot, getting dressed out of bed, the camera beside
+walls, and saved outfits after a restart.
 Earlier versions: v0.5.1 kept Lucia's underwear on, v0.5.0 also loaded from VISE's `plugins` folder and turned
 Jason into Lucia, and v0.4.1 kept six necklaces, two watches and a T-shirt under a hoodie on together. Other
 mods that dress or swap the player were not tried together with this one.

@@ -31,9 +31,10 @@ use crate::search;
 use crate::settings::{self, Keep, Switch};
 use crate::smooth;
 use crate::shelves::Shelf;
+use crate::sounds::{self, Sound};
 use crate::views::{self, View};
 use crate::wardrobe::{Filter, Look, Piece, Wardrobe};
-use crate::{catalog, App};
+use crate::{catalog, fast, App};
 
 const TITLE: &str = "Leonida Fashion";
 /// The longest piece name there is room for as a page title.
@@ -368,7 +369,30 @@ impl Handler {
 
     /// Forgets the pages the player left: the menu closes them by itself.
     fn forget_left(&mut self, page: u32) {
+        let before = self.open.len();
         self.open.retain(|o| o.id <= page);
+        if self.open.len() < before {
+            self.sound(Sound::Back);
+        }
+    }
+
+    fn sound(&self, sound: Sound) {
+        if self.app.settings().sounds {
+            sounds::play(sound);
+        }
+    }
+
+    /// What the highlighted row sounds like when it is chosen.
+    fn sound_of(&self, act: &Act) -> Option<Sound> {
+        let w = self.app.wardrobe();
+        Some(match act {
+            Act::Nothing => return None,
+            Act::Open(_) | Act::Retry => Sound::Enter,
+            Act::Piece(_) | Act::Ink(..) if self.pick(&w).is_some_and(|p| self.is_worn(&w, p)) => Sound::Off,
+            Act::TakeOff(_) | Act::DropOutfit(_) | Act::PutBack | Act::Forget | Act::OwnLook(_) | Act::OwnBody | Act::Slide(_) => Sound::Off,
+            Act::Turn(_) | Act::Tint | Act::ClothesOf | Act::Layering | Act::KeepClothes | Act::BodyType | Act::GuiseLook(_) => Sound::Turn,
+            _ => Sound::On,
+        })
     }
 
     /// Makes the rows of the page on the screen again if they are out of date.
@@ -413,7 +437,9 @@ impl Handler {
         if before.is_some_and(|l| l.page == page.id && l.row == row && l.act == e.act) {
             return;
         }
-        if before.is_none_or(|l| l.page != page.id) {
+        let is_new = before.is_none_or(|l| l.page != page.id);
+        let has_moved = before.is_some_and(|l| l.page == page.id && l.row != row);
+        if is_new {
             self.own_view = None;
         }
         let w = self.app.wardrobe();
@@ -437,6 +463,9 @@ impl Handler {
         });
         self.light = Some(Light { page: page.id, row, act: e.act.clone(), looks, word, look, since: g.now_ms() });
         self.fitting.rest = None;
+        if has_moved {
+            self.sound(Sound::Tick);
+        }
     }
 
     /// The piece the highlighted row shows: one color of it in one style.
@@ -494,6 +523,7 @@ impl Handler {
             light.look = (light.look + if right { 1 } else { n - 1 }) % n;
             light.since = g.now_ms();
             self.fitting.rest = None;
+            self.sound(Sound::Turn);
         }
     }
 
@@ -565,10 +595,10 @@ impl Handler {
                 } else if lead.is_some() && lead == people.lead(g, kept) {
                     keeper.yourself(g, &people, &dresser)?;
                 } else {
-                    people.turn_into(g, &dresser, model, kept)?;
+                    people.turn_into(g, &dresser, model, kept, self.now.settings.carry_clothes)?;
                 }
             }
-            Act::Guise(who, what) => self.app.guise().borrow(g, &w, &dresser, who, what)?,
+            Act::Guise(who, what) => self.app.guise().borrow(g, &w, &dresser, who, what, self.now.settings.carry_clothes)?,
             Act::GuiseLook(who) => self.app.guise().turn(who, true),
             Act::OwnLook(what) => self.app.guise().give_back(g, &w, &dresser, what)?,
             Act::Yourself => keeper.yourself(g, &people, &dresser)?,
@@ -580,7 +610,7 @@ impl Handler {
                     Switch::SmoothCamera if !on => smooth::remove(),
                     Switch::SmoothCamera if !self.app.smooth_camera(g) => return Err(NOT_SMOOTH.to_string()),
                     Switch::KeepCharacter => keeper.set_keeping(g, on, &people),
-                    Switch::SmoothCamera | Switch::LivePreview | Switch::Camera | Switch::OnlyMyFit => {}
+                    Switch::SmoothCamera | Switch::LivePreview | Switch::Camera | Switch::CarryClothes | Switch::OnlyMyFit | Switch::ShowTeeth | Switch::Sounds => {}
                 }
             }
             Act::Tint => self.turn_tint(true),
@@ -600,7 +630,7 @@ impl Handler {
                     return Err("your clothes are just changing; try again".to_string());
                 }
                 let when = if self.now.settings.keep_clothes == Keep::Off {
-                    ". Turn on Keep my clothes to get them back after loading"
+                    ". Turn on Bring my clothes back to get them back after loading"
                 } else {
                     ""
                 };
@@ -617,6 +647,11 @@ impl Handler {
                 dress::tell(g, &format!("saved as {title}"));
                 self.look(g);
                 self.version += 1;
+            }
+            Act::Own => {
+                dresser.end_trial(g);
+                let worn: Vec<u32> = dresser.worn(g).items.iter().map(|i| i.hash).collect();
+                self.app.closet().put(g, &w, &worn)?;
             }
             Act::LoadOutfit(n, part) => dresser.wear(g, Pick::Saved(n, part), mode)?,
             Act::NameOutfit(n) => {
@@ -758,7 +793,9 @@ impl Handler {
             self.own_view = Some(views::next(self.view.map_or("", |v| v.name), moves.previous));
         }
         if let Some(view) = self.own_view.or(part).filter(|v| self.view != Some(*v)) {
-            studio.look(view);
+            // A mouth is too small a thing for a height that fits everybody.
+            let height = if view.name == views::MOUTH.name { fast::mouth().unwrap_or(view.height) } else { view.height };
+            studio.look(View { height, ..view });
             self.view = Some(view);
         }
         if moves.flip {
@@ -951,12 +988,16 @@ impl Handler {
     /// Puts everything away that only the open menu needs.
     fn leave(&mut self, g: &Game<'_>) {
         notice::set_up(false);
+        if !self.open.is_empty() {
+            self.sound(Sound::Close);
+        }
         self.open.clear();
         self.light = None;
         self.view = None;
         self.own_view = None;
         self.checked = None;
         self.app.dresser().end_trial(g);
+        self.app.mouth().close(g);
         let mut studio = self.app.studio();
         if studio.is_on() {
             studio.stop(g);
@@ -997,6 +1038,7 @@ impl MenuHandler for Handler {
         let screen = read.map_or_else(Screen::Failed, |()| Screen::Tab(Tab::Wardrobe));
         let mut page = self.page(screen, Tab::Wardrobe.name());
         page.select(self.rows[Tab::Wardrobe as usize]);
+        self.sound(Sound::Open);
         Ok(page)
     }
 
@@ -1006,8 +1048,14 @@ impl MenuHandler for Handler {
                 self.forget_left(page);
                 self.follow(g, menu);
                 let act = self.open.last().filter(|o| o.id == page).and_then(|o| o.entries.get(row)).map(|e| e.act.clone());
-                if let Err(why) = self.act(g, menu, act.unwrap_or(Act::Nothing)) {
+                let act = act.unwrap_or(Act::Nothing);
+                let mut sound = self.sound_of(&act);
+                if let Err(why) = self.act(g, menu, act) {
                     dress::tell(g, &why);
+                    sound = Some(Sound::No);
+                }
+                if let Some(sound) = sound {
+                    self.sound(sound);
                 }
                 self.look(g);
                 // A switch turns by itself, even if that didn't work.
@@ -1030,27 +1078,36 @@ impl MenuHandler for Handler {
                 self.forget_left(page);
                 self.follow(g, menu);
                 match (self.light.as_ref(), self.open.last().map(|o| o.screen)) {
-                    (Some(l), _) if l.act == Act::Tint => self.turn_tint(right),
+                    (Some(l), _) if l.act == Act::Tint => {
+                        self.turn_tint(right);
+                        self.sound(Sound::Turn);
+                    }
                     (Some(l), _) if matches!(l.act, Act::Slide(_) | Act::BodyType) => {
                         let body = self.app.body();
                         match l.act {
                             Act::Slide(i) => body.turn(g, i, right),
                             _ => body.next_type(g, right),
                         }
+                        self.sound(Sound::Tick);
                         self.look(g);
                     }
                     (Some(l), _) if l.act == Act::FaceHeight => {
                         self.app.guise().raise(g, Some(right));
+                        self.sound(Sound::Tick);
                         self.look(g);
                     }
                     (Some(l), _) if matches!(l.act, Act::GuiseLook(_)) => {
                         if let Act::GuiseLook(who) = l.act {
                             self.app.guise().turn(who, right);
                         }
+                        self.sound(Sound::Turn);
                         self.look(g);
                     }
                     (Some(l), _) if l.looks.len() > 1 => self.turn_look(g, right),
-                    (_, Some(Screen::Tab(tab))) => self.show_tab(menu, settings::turn(&Tab::ALL, tab, right)),
+                    (_, Some(Screen::Tab(tab))) => {
+                        self.show_tab(menu, settings::turn(&Tab::ALL, tab, right));
+                        self.sound(Sound::Tab);
+                    }
                     _ => {}
                 }
             }
@@ -1123,6 +1180,11 @@ impl Handler {
         let is_calm = self.is_calm;
         g.time("try on", || self.try_on(g, &w, is_calm));
         g.time("camera", || self.film(g, moves, is_calm));
+        let is_at_grills = is_calm
+            && self.app.settings().show_teeth
+            && self.now.coming.is_none()
+            && self.entry().is_some_and(|e| e.view.name == views::MOUTH.name);
+        g.time("mouth", || self.app.mouth().tick(g, is_at_grills));
         if !self.now.plain {
             let shown = g.time("text", || self.shown(g, &w));
             g.time("screen", || self.app.panel().draw(g, &shown));

@@ -13,7 +13,8 @@ use viper::outfit_drawables::{resolve_slot, Mem};
 use viper::{Error, Game, Ped, Result, ScriptHandle};
 use viper_rt::command::{self as raw, Args};
 use viper_rt::engine;
-use viper_rt::layout::game as cmd;
+use viper_rt::hash::joaat;
+use viper_rt::layout::game::{self as cmd, native_mesh as nm};
 use viper_rt::link::game_addr;
 
 use crate::catalog;
@@ -44,7 +45,7 @@ const LEAVE: (u32, [u8; 16]) =
     (0x04D9_DAB0, [0x48, 0x8b, 0x01, 0xff, 0x49, 0x10, 0x75, 0x2a, 0x49, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff]);
 
 fn supported() -> bool {
-    [HAS_STYLE, NEEDS, ALLOW, ENTER, LEAVE].iter().all(|(rva, want)| catalog::code_is(*rva, want))
+    [HAS_STYLE, NEEDS, ALLOW, ENTER, LEAVE].iter().all(|(rva, want)| catalog::is_callable(*rva, want))
 }
 
 fn has_style(i: Item) -> bool {
@@ -166,7 +167,9 @@ pub fn on<'a>(g: &Game<'_>, ped: &Ped<'_>, known: impl Iterator<Item = &'a Item>
     now.release(g);
     for (hash, style) in look(ped).unwrap_or_default() {
         if !items.iter().any(|i| i.hash == hash) {
-            items.extend(known.clone().find(|i| i.hash == hash && style.is_none_or(|s| s == i.variant)));
+            // In whatever style it is on.
+            let as_on = |i: &Item| Item { hash, variant: style.unwrap_or(i.variant) };
+            items.extend(known.clone().find(|i| i.hash == hash).map(as_on));
         }
     }
     Ok(items)
@@ -228,6 +231,37 @@ pub fn skeleton() -> Option<usize> {
 
 fn bones_of(skeleton: usize) -> Option<i32> {
     catalog::number(skeleton + BONES).filter(|n| skeleton != 0 && (1..=4096).contains(n))
+}
+
+/// The bone the upper teeth hang on, and with them the grills. (Its name is from Modmee's Character Editor.)
+const TEETH: u32 = joaat("fb_teeth_root_top");
+/// Nobody has their mouth lower or higher than this above the middle of the body.
+const MOUTH: core::ops::Range<f32> = 0.35..0.95;
+
+/// How far above the middle of the body the player's character has their mouth, in metres.
+pub fn mouth() -> Option<f32> {
+    let skeleton = skeleton()?;
+    // The game's own search, which VIper found for this version.
+    let bone = viper::native_mesh::skeleton_bone_index(skeleton, TEETH)?;
+    height_of(&catalog::Reader::default(), skeleton, usize::try_from(bone).ok()?).filter(|h| MOUTH.contains(h))
+}
+
+/// How far a bone is above the root of its skeleton. The bones of one follow each other: first each as seen
+/// from the one it hangs on, then the root, then each as seen from the root's own place, then the number each
+/// has in those lists.
+fn height_of<M: Mem>(m: &M, skeleton: usize, bone: usize) -> Option<f32> {
+    const UP: usize = 0x18;
+    let (bones, n) = (m.ptr(skeleton + nm::SKEL_BUFFER)?, m.u32(skeleton + nm::SKEL_ACTIVE_BONES)? as usize);
+    let all = m.u32(skeleton + nm::SKEL_TOTAL_BONES)? as usize;
+    if n > 4096 || bone >= all {
+        return None;
+    }
+    let up = |i: usize| m.u32(bones + nm::TRANSFORM_V_SIZE * i + UP).map(f32::from_bits);
+    let i = m.u16(bones + nm::TRANSFORM_V_SIZE * (2 * n + 1) + bone * 2)? as usize;
+    if i >= n {
+        return None;
+    }
+    Some(up(n + 1 + i)? - up(n)?)
 }
 
 /// How many bones the player's character has with all they wear.
@@ -301,4 +335,54 @@ fn pieces_drawn<M: Mem>(m: &M, ped: usize, store: usize) -> Option<Vec<u32>> {
 /// Whether two lists have the same pieces.
 pub fn same(a: &[Item], b: &[Item]) -> bool {
     a.len() == b.len() && a.iter().all(|i| b.contains(i))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// Memory of single bytes, by their address.
+    #[derive(Default)]
+    struct Fake(HashMap<usize, u8>);
+
+    impl Fake {
+        fn put(&mut self, at: usize, bytes: &[u8]) {
+            self.0.extend(bytes.iter().enumerate().map(|(i, b)| (at + i, *b)));
+        }
+    }
+
+    impl Mem for Fake {
+        fn bytes<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
+            let mut out = [0; N];
+            for (i, b) in out.iter_mut().enumerate() {
+                *b = *self.0.get(&(at + i))?;
+            }
+            Some(out)
+        }
+    }
+
+    #[test]
+    fn a_bone_is_as_high_as_it_is_above_the_root() {
+        const SKELETON: usize = 0x10_0000;
+        const BONES: usize = 0x20_0000;
+        const SIZE: usize = nm::TRANSFORM_V_SIZE;
+        let mut m = Fake::default();
+        m.put(SKELETON + nm::SKEL_BUFFER, &BONES.to_le_bytes());
+        // Two of the three bones are in use: the last one comes first in the lists, the second is not there.
+        m.put(SKELETON + nm::SKEL_ACTIVE_BONES, &2u32.to_le_bytes());
+        m.put(SKELETON + nm::SKEL_TOTAL_BONES, &3u32.to_le_bytes());
+        for (i, up) in [9.0f32, 9.0, 4.5, 5.125, 4.75].into_iter().enumerate() {
+            m.put(BONES + SIZE * i + 0x18, &up.to_le_bytes());
+        }
+        for (i, place) in [1i16, -1, 0].into_iter().enumerate() {
+            m.put(BONES + SIZE * 5 + i * 2, &place.to_le_bytes());
+        }
+        assert_eq!(height_of(&m, SKELETON, 2), Some(0.625));
+        assert_eq!(height_of(&m, SKELETON, 0), Some(0.25));
+        assert_eq!(height_of(&m, SKELETON, 1), None);
+        assert_eq!(height_of(&m, SKELETON, 3), None);
+        assert_eq!(height_of(&m, 0x30_0000, 0), None);
+        assert_eq!(TEETH, viper::facial::joaat_lower("fb_teeth_root_top"));
+    }
 }

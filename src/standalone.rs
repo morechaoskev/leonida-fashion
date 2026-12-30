@@ -390,8 +390,11 @@ unsafe fn run(log: &mut Log) {
             say!(log, "the game didn't show up in this process within {} minutes", WAIT_FOR_GAME_MS / 60_000);
             return;
         };
-        let game = Mapped { base };
+        let game = Mapped::at(base);
         say!(log, "the game is at {base:#x}");
+        if game.size != game::SIZE_OF_IMAGE as usize {
+            say!(log, "it is a converted game, {:#x} bytes longer than the original", game.size - game::SIZE_OF_IMAGE as usize);
+        }
         if let Some(seen) = complete(&game, log) {
             break (game, seen);
         }
@@ -489,9 +492,14 @@ impl Idle {
 
 /// Waits until the game is mapped, and returns where.
 unsafe fn wait_for_game(passed: &[usize], idle: &mut Idle, log: &mut Log) -> Option<usize> {
-    let mut told = false;
+    let (mut told, mut told_early) = (false, false);
     loop {
         let waited = now() - log.t0;
+        if waited > 15_000 && !told_early {
+            told_early = true;
+            log.open();
+            say!(log, "waiting for the game: it isn't in this program yet");
+        }
         // The game is an image mapping. Anything else that looks like it (a copy of the file, say)
         // only counts once no image has turned up.
         let mut other = None;
@@ -1104,7 +1112,7 @@ unsafe fn find_game(passed: &[usize], image_only: bool, idle: &mut Idle, other: 
             let mut header = [0u8; 0x400];
             let mut got = 0;
             if ReadProcessMemory(GetCurrentProcess(), m.base, header.as_mut_ptr(), header.len(), &mut got) != 0 && got == header.len() {
-                if vl::header_matches(&game::SUPPORTED, &header) {
+                if game_size(&header).is_some() {
                     if runs(m.base) {
                         return Some(m.base);
                     }
@@ -1118,6 +1126,22 @@ unsafe fn find_game(passed: &[usize], image_only: bool, idle: &mut Idle, other: 
         at = m.end();
     }
     None
+}
+
+/// How long the game is in memory, if this is its header. Larp More Better 0.9 makes a program of its
+/// own out of the game: the same code in the same places, with more behind it. So it may be longer
+/// than the original. [`look`] compares the code itself.
+fn game_size(header: &[u8; 0x400]) -> Option<usize> {
+    const MOST_ADDED: u32 = 0x1000_0000;
+    let word = |at: usize| header.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let nt = word(0x3C)? as usize;
+    let size = word(nt.checked_add(24 + 56)?)?;
+    if !(game::SIZE_OF_IMAGE..=game::SIZE_OF_IMAGE + MOST_ADDED).contains(&size) {
+        return None;
+    }
+    let mut original = *header;
+    original[nt + 24 + 56..nt + 24 + 60].copy_from_slice(&game::SIZE_OF_IMAGE.to_le_bytes());
+    vl::header_matches(&game::SUPPORTED, &original).then_some(size as usize)
 }
 
 /// The time in a program's header if it could be another version of the game: no DLL, made for the
@@ -1151,18 +1175,27 @@ unsafe fn alloc_near(base: usize, site: u64) -> Option<usize> {
 /// The game in memory.
 struct Mapped {
     base: usize,
+    /// With what was added behind it, if anything.
+    size: usize,
 }
 
 impl Image for Mapped {
     fn read(&self, rva: u32, len: usize) -> Option<&[u8]> {
         let at = self.base + rva as usize;
         // SAFETY: readable memory.
-        (rva as usize + len <= game::SIZE_OF_IMAGE as usize && readable(at, len))
+        (rva as usize + len <= self.size && readable(at, len))
             .then(|| unsafe { core::slice::from_raw_parts(at as *const u8, len) })
     }
 }
 
 impl Mapped {
+    /// The game [`find_game`] found.
+    unsafe fn at(base: usize) -> Self {
+        let header = readable(base, 0x400).then(|| read_unaligned(base as *const [u8; 0x400]));
+        Self { base, size: header.and_then(|h| game_size(&h)).unwrap_or(game::SIZE_OF_IMAGE as usize) }
+    }
+
+    /// Whether this is in the original game: what a converted one has behind that leads elsewhere.
     fn holds(&self, at: usize) -> bool {
         (self.base..self.base + game::SIZE_OF_IMAGE as usize).contains(&at)
     }

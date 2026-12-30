@@ -4,6 +4,7 @@ import flash.display.Sprite;
 import flash.text.TextField;
 import flash.text.TextFormatAlign;
 import Art;
+import Photos;
 
 /** The highlighted piece, at the lower right. */
 class Card extends Sprite {
@@ -23,6 +24,7 @@ class Card extends Sprite {
 	var state:TextField;
 	var path:TextField;
 	var tile:Stamp;
+	var photo:Photo;
 	var logo:TextField;
 	var title_:TextField;
 	var small:TextField;
@@ -39,7 +41,7 @@ class Card extends Sprite {
 		y = 1040 - H;
 		var s = new Shape();
 		addChild(s);
-		Paint.glass(s.graphics, 0, 0, W, H, 36);
+		Paint.glass(s.graphics, 0, 0, W, H, 32);
 		chip = new Shape();
 		addChild(chip);
 		tile = new Stamp();
@@ -47,6 +49,10 @@ class Card extends Sprite {
 		tile.y = 60;
 		tile.scaleX = tile.scaleY = 76 / 36;
 		addChild(tile);
+		photo = new Photo(76);
+		photo.x = IN;
+		photo.y = 60;
+		addChild(photo);
 		looks = new Shape();
 		addChild(looks);
 		texts();
@@ -54,7 +60,7 @@ class Card extends Sprite {
 	}
 
 	function texts() {
-		state = Txt.caps(this, 11, TextFormatAlign.CENTER);
+		state = Txt.strong(this, 12, TextFormatAlign.CENTER);
 		path = Txt.text(this, 15, TextFormatAlign.RIGHT);
 		logo = Txt.logo(this);
 		title_ = Txt.strong(this, 25, TextFormatAlign.LEFT);
@@ -72,15 +78,20 @@ class Card extends Sprite {
 	/** See `Main.wf_card`. */
 	public function show(title:String, where:String, styleName:String, at:Int, of:Int, fit:String, tone:Int, mode:Int) {
 		goal = title == null || title == "" ? 0 : 1;
-		if (goal == 0) return;
+		if (goal == 0) return photo.show("");
 		var f = where.split("\t"), used = IN + stateChip(mode) + 14, picture = f.length > 1 ? f[1] : "", tints = f.length > 2 ? f[2] : "";
 		Txt.fit(path, used, 20, W - IN - used, f[0], Paint.MUTED);
 		tile.show(picture);
+		photo.show(f.length > 3 ? f[3] : "");
 		named(title, styleName, picture);
 		looks.graphics.clear();
 		if (of > 1) colors(tints, at, of);
 		count.visible = of > 1;
 		said(fit, tone, of > 1 ? 186 : 158);
+	}
+
+	public function empty() {
+		photo.show("");
 	}
 
 	/** The name, under the brand's if it has one. */
@@ -104,13 +115,13 @@ class Card extends Sprite {
 		g.clear();
 		state.visible = mode != 0;
 		if (mode == 0) return 0;
-		Txt.put(state, IN, 22, 240, MODES[mode], mode < 3 ? Paint.INK : (mode == 4 ? Paint.GOLD : Paint.SOFT));
-		var w = state.textWidth + 28;
+		Txt.put(state, IN, 21, 240, MODES[mode], mode == 2 ? Paint.INK : (mode == 4 ? Paint.GOLD : Paint.TEXT));
+		var w = state.textWidth + 24;
 		state.width = w;
-		if (mode == 1) Paint.holo(g, IN, 18, w, 26, 13, false);
-		if (mode == 2) Paint.blend(g, IN, 18, w, 26, 13, 0x9CFFD0, 1, 0x38D094, 1, true);
-		if (mode < 3) Paint.blend(g, IN + 3, 19.5, w - 6, 10, 5, 0xFFFFFF, 0.7, 0xFFFFFF, 0.15, true);
-		if (mode > 2) Paint.edge(g, IN, 18, w, 26, 13, 1.5, mode == 4 ? Paint.GOLD : Paint.SOFT, 0.8);
+		if (mode == 1) Paint.dawn(g, IN, 18, w, 26, 8, 1, false);
+		if (mode == 2) Paint.blend(g, IN, 18, w, 26, 8, 0x9CFFD0, 1, 0x38D094, 1, true);
+		if (mode < 3) Paint.rim(g, IN, 18, w, 26, 8, 1, 0.7, 0.15, 0.2);
+		if (mode > 2) Paint.edge(g, IN, 18, w, 26, 8, 1.4, mode == 4 ? Paint.GOLD : Paint.SOFT, 0.8);
 		return w;
 	}
 
@@ -131,7 +142,7 @@ class Card extends Sprite {
 	function progress(at:Int, of:Int) {
 		var g = looks.graphics, w = W - 2 * IN - 90, part = Math.max(18, w / of);
 		Paint.box(g, IN, 160, w, 6, 3, 0xFFFFFF, 0.12);
-		Paint.holo(g, IN + (w - part) * (at - 1) / (of - 1), 160, part, 6, 3, false);
+		Paint.dawn(g, IN + (w - part) * (at - 1) / (of - 1), 160, part, 6, 3, 1, false);
 	}
 
 	/** How it goes with the rest; `tone` 1: well, 2: maybe not, else just so. */
@@ -167,7 +178,7 @@ class View extends Sprite {
 		y = 40;
 		var s = new Shape();
 		addChild(s);
-		Paint.glass(s.graphics, 0, 0, W, H, 32);
+		Paint.glass(s.graphics, 0, 0, W, H, 28);
 		var tile = new Stamp();
 		tile.x = 26;
 		tile.y = 22;
@@ -175,8 +186,8 @@ class View extends Sprite {
 		tile.show("camcorder:0");
 		heading = Txt.strong(this, 18, TextFormatAlign.LEFT);
 		hint = Txt.lines(this, 14, 48);
-		var on = Txt.caps(this, 10, TextFormatAlign.RIGHT);
-		Txt.put(on, W - 92, 32, 50, "LIVE", 0xFF8FA6);
+		var on = Txt.strong(this, 12, TextFormatAlign.RIGHT);
+		Txt.put(on, W - 92, 30.5, 50, "LIVE", 0xFF8FA6);
 		lamp = new Shape();
 		addChild(lamp);
 		Paint.dot(lamp.graphics, W - 32, 40, 5, 0xFF4D6D);

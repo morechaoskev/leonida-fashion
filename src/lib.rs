@@ -19,6 +19,7 @@ mod bones;
 mod brands;
 mod camera;
 mod catalog;
+mod closet;
 mod cuts;
 mod designs;
 mod dress;
@@ -39,6 +40,7 @@ mod layers;
 mod lift;
 mod menu;
 mod models;
+mod mouth;
 mod names;
 mod notice;
 mod npcs;
@@ -56,6 +58,7 @@ mod sets;
 mod settings;
 mod shelves;
 mod smooth;
+mod sounds;
 #[cfg(feature = "watch")]
 mod snapshot;
 #[cfg(feature = "watch")]
@@ -76,10 +79,12 @@ use viper::{Button, Flow, Game, GameEvent, Key, Mod};
 
 use body::Body;
 use camera::Studio;
+use closet::Closet;
 use dress::{Answer, Dresser};
 use guise::Guise;
 use keeper::Keeper;
 use layers::Mode;
+use mouth::Mouth;
 use panel::Panel;
 use people::People;
 use settings::Settings;
@@ -198,6 +203,7 @@ fn register(m: &mut Mod) {
     // Leave nothing behind when a rebuilt copy replaces this one.
     m.on_unload(move |g| {
         app.studio().stop_now(g);
+        app.mouth().release(g);
         smooth::remove();
         bones::remove();
         palettes::remove();
@@ -224,6 +230,8 @@ struct Shared {
     keeper: Keeper,
     guise: Guise,
     body: Body,
+    mouth: Mouth,
+    closet: Closet,
     settings: Cell<Settings>,
     /// The player edited the settings outside the menu.
     stale: Cell<bool>,
@@ -292,6 +300,13 @@ impl App {
                 g,
                 "the game closed when a second piece of one kind went on, so Layering is One per spot now. You can change it in the settings",
             );
+        }
+        if keeper::MOUTH.has_failed(g) {
+            settings.show_teeth = false;
+            if let Err(e) = settings.save(g) {
+                viper::log!("can't save the settings: {e}");
+            }
+            dress::tell(g, "the game closed when your character showed the grills, so that is off now. You can turn it on again in the settings");
         }
         self.apply(settings);
         viper::log!("layering: {}, several of one kind: {}", settings.layering.name(), self.0.dresser.is_adding());
@@ -389,8 +404,16 @@ impl App {
         self.0.guise.clone()
     }
 
+    pub fn closet(&self) -> Closet {
+        self.0.closet.clone()
+    }
+
     pub fn body(&self) -> Body {
         self.0.body.clone()
+    }
+
+    pub fn mouth(&self) -> &Mouth {
+        &self.0.mouth
     }
 
     pub fn panel(&self) -> RefMut<'_, Panel> {

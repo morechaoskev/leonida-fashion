@@ -28,6 +28,8 @@ const BIT: f32 = 0.45;
 pub const WHOLE: View = view("Whole body", 0.0, 2.9);
 const DRESS: View = view("Whole body", 0.0, 2.6);
 pub const FACE: View = view("Face", 0.64, 0.75);
+/// The height is between that of a man and of a woman: [`crate::fast::mouth`] knows better.
+pub const MOUTH: View = view("Mouth", 0.62, 0.46);
 const HAIR: View = view("Hair", 0.66, 0.9);
 const HEAD: View = view("Head", 0.7, 1.1);
 const SCALP: View = View { turn: PI, ..view("Back of the head", 0.7, 0.9) };
@@ -145,6 +147,7 @@ fn of(p: &Place) -> View {
             "Bracelets" | "Rings" => HANDS,
             "Anklets" => ANKLES,
             "Body chains" => CHEST,
+            "Grills" => MOUTH,
             "Earrings & piercings" | "Single piercings / Earlobes" => View { turn: BIT, ..FACE },
             n if says(n, "ear") => FACE.on_the_side_of(n),
             "Single piercings / Body" => WAIST,
@@ -223,6 +226,8 @@ mod tests {
         assert_eq!(at(Shelf::Hair, "Body hair / Legs").name, "Legs");
         assert_eq!(at(Shelf::Nails, "Toenails").name, "Shoes");
         assert_eq!(at(Shelf::Belts, "Belt buckles").name, "Waist");
+        // The one place where the mouth opens too: see the menu.
+        assert_eq!(PLACES.iter().filter(|p| of(p) == MOUTH).map(|p| p.1).collect::<Vec<_>>(), ["Grills"]);
     }
 
     #[test]
@@ -248,7 +253,8 @@ mod tests {
     fn every_view_is_one_the_camera_can_take() {
         for (i, p) in PLACES.iter().enumerate() {
             let v = of_place(i);
-            assert!((0.7..=3.0).contains(&v.distance) && (-0.9..=0.8).contains(&v.height) && v.turn.abs() <= PI, "{}", p.1);
+            let nearest = if v.name == MOUTH.name { 0.45 } else { 0.7 };
+            assert!((nearest..=3.0).contains(&v.distance) && (-0.9..=0.8).contains(&v.height) && v.turn.abs() <= PI, "{}", p.1);
         }
     }
 

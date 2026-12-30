@@ -15,6 +15,8 @@ static MOVIE: &[u8] = include_bytes!("wardrobe.gfx");
 pub const ROWS: usize = 11;
 /// How long the movie may take to run its first frame before the menu does without it.
 const LOAD_MS: u64 = 4_000;
+/// What the screen can do without: if the movie can't do one of these, the rest of it stays.
+const EXTRAS: [&str; 4] = ["root.wf_key", "root.wf_view", "root.wf_foot", "root.wf_card"];
 
 /// The top of the panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -162,6 +164,8 @@ pub struct Panel {
     /// What the movie shows now, and the size it was told.
     sent: Option<Shown>,
     size: (f32, f32),
+    /// Which of the [`EXTRAS`] didn't work, one bit each.
+    lost: u8,
 }
 
 /// How big the game's own screen is, in the pixels of its movies.
@@ -186,6 +190,21 @@ fn lines(list: &List) -> String {
         out += &format!("{}\t{icon}\t{label}\t{detail}\t{}", l.kind.letter(), l.mark as u8);
     }
     out
+}
+
+/// Calls a function of the movie, which are all named in `ui/WardrobeBuild.hx`.
+fn call(g: &Game<'_>, movie: &Movie, lost: &mut u8, name: &str, args: &[MovieArg<'_>]) -> Result<()> {
+    let extra = EXTRAS.iter().position(|x| *x == name);
+    match (movie.call(g, name, args), extra) {
+        (Err(e @ Error::Failed(_)), Some(at)) => {
+            if *lost & (1 << at) == 0 {
+                *lost |= 1 << at;
+                viper::log!("the screen goes on without {name}: {e}");
+            }
+            Ok(())
+        }
+        (r, _) => r.map(|_| ()),
+    }
 }
 
 impl Panel {
@@ -230,46 +249,58 @@ impl Panel {
         if !self.ready(g) {
             return;
         }
-        if let Err(e) = self.send(g, new) {
-            viper::log!("the screen stopped working, using VIper's: {e}");
-            self.give_up(g);
+        match self.send(g, new) {
+            Ok(()) => {}
+            // The game is making it again, after a change of the screen's size for one.
+            Err(Error::NotReady) => {
+                if let Load::Ready(m) = core::mem::take(&mut self.movie) {
+                    self.movie = Load::Coming(m, g.now_ms());
+                }
+                (self.on, self.sent) = (false, None);
+            }
+            Err(e) => {
+                viper::log!("the screen stopped working, using VIper's: {e}");
+                self.give_up(g);
+            }
         }
     }
 
     fn send(&mut self, g: &Game<'_>, new: &Shown) -> Result<()> {
         use MovieArg::{Int, Num, Str};
         let Load::Ready(movie) = &mut self.movie else { return Ok(()) };
-        let (first, size) = (!self.on, size());
+        let (first, size, lost) = (!self.on, size(), &mut self.lost);
         if first || size != self.size {
-            movie.call(g, "root.wf_size", &[Num(size.0.into()), Num(size.1.into())])?;
+            call(g, movie, lost, "root.wf_size", &[Num(size.0.into()), Num(size.1.into())])?;
             self.size = size;
         }
         if first {
-            movie.call(g, "root.wf_show", &[Int(1)])?;
+            call(g, movie, lost, "root.wf_show", &[Int(1)])?;
         }
         let old = self.sent.take().unwrap_or_default();
         if first || old.key != new.key {
-            movie.call(g, "root.wf_key", &[Str(&new.key)])?;
+            call(g, movie, lost, "root.wf_key", &[Str(&new.key)])?;
         }
         if first || old.view != new.view || old.how != new.how {
-            movie.call(g, "root.wf_view", &[Str(&new.view), Str(&new.how)])?;
+            call(g, movie, lost, "root.wf_view", &[Str(&new.view), Str(&new.how)])?;
         }
         if first || old.head != new.head {
             let h = &new.head;
-            movie.call(g, "root.wf_head", &[Int(h.tab as i32), Str(&h.path), Str(&h.count), Str(&h.search), Str(&h.hint)])?;
+            call(g, movie, lost, "root.wf_head", &[Int(h.tab as i32), Str(&h.path), Str(&h.count), Str(&h.search), Str(&h.hint)])?;
         }
         if first || old.list != new.list {
             let l = &new.list;
             let n = |v: usize| Int(v as i32);
-            movie.call(g, "root.wf_rows", &[Str(&lines(l)), n(l.selected), n(l.top), n(l.count), Int(l.page as i32)])?;
+            call(g, movie, lost, "root.wf_rows", &[Str(&lines(l)), n(l.selected), n(l.top), n(l.count), Int(l.page as i32), Int(0)])?;
         }
         if first || old.about != new.about || old.keys != new.keys {
-            movie.call(g, "root.wf_foot", &[Str(&new.about), Str(&new.keys)])?;
+            call(g, movie, lost, "root.wf_foot", &[Str(&new.about), Str(&new.keys)])?;
         }
         if first || old.card != new.card {
             let c = &new.card;
-            movie.call(
+            call(
                 g,
+                movie,
+                lost,
                 "root.wf_card",
                 &[
                     Str(&c.title),
@@ -309,6 +340,7 @@ impl Panel {
     fn give_up(&mut self, g: &Game<'_>) {
         self.release(g);
         self.movie = Load::Broken;
+        crate::dress::tell(g, "the new menu didn't start, so this is VIper's plain one. The mod's log says why");
     }
 
     /// Gives the movie back to the game.
@@ -334,6 +366,24 @@ mod tests {
         };
         assert_eq!(lines(&list), "s\ttee:0\tTops\tx\t1\n1\t\ta b c\tx\t2");
         assert_eq!(lines(&List { lines: vec![line(Kind::Message, none, "-", Mark::None); 20], ..list }).lines().count(), ROWS);
+    }
+
+    /// One that isn't declared stops the movie while it starts, and everything after it is missing.
+    #[test]
+    fn the_movie_has_every_function_the_mod_calls() {
+        let (declared, set) = (include_str!("../ui/WardrobeBuild.hx"), include_str!("../ui/Wardrobe.hx"));
+        let names = |text: &'static str, start: &str| -> Vec<&'static str> {
+            let end = |s: &str| s.find(|c: char| !c.is_ascii_lowercase() && c != '_').unwrap_or(s.len());
+            text.match_indices(start).map(|(at, _)| &text[at + start.len()..]).map(|s| &s[..end(s)]).filter(|s| !s.is_empty()).collect()
+        };
+        let (called, made) = (names(include_str!("panel.rs"), "\"root.wf_"), names(set, "root.wf_"));
+        assert_eq!(made.len(), 8);
+        for name in called.iter().chain(&made) {
+            assert!(declared.contains(&format!("\"wf_{name}\"")), "{name} isn't in WardrobeBuild.hx");
+            assert!(set.contains(&format!("root.wf_{name} = m.wf_{name};")), "{name} isn't set in Wardrobe.hx");
+            assert!(MOVIE.windows(name.len() + 3).any(|w| w == format!("wf_{name}").as_bytes()), "{name}: build the movie again");
+        }
+        assert!(EXTRAS.iter().all(|x| called.contains(&&x[8..])));
     }
 
     #[test]

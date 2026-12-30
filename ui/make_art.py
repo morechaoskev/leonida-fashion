@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Writes ArtData.hx: the pictures on the buttons, as shapes the movie draws by itself.
 
-    python3 make_art.py <fluentui-emoji> <@phosphor-icons/web/src>
+    python3 make_art.py <fluentui-emoji> <@phosphor-icons/core/assets>
 
-The shapes are from Microsoft's Fluent Emoji (MIT, https://github.com/microsoft/fluentui-emoji), three
-from Phosphor (MIT), and a few drawn here. Only the shapes: every color becomes one of a few tones by how
+What the menu itself shows are solid white symbols: Phosphor's (MIT, https://github.com/phosphor-icons/core)
+and some drawn here in the same way. The brands' and a few others are from Microsoft's Fluent Emoji (MIT,
+https://github.com/microsoft/fluentui-emoji), only the shapes: every color becomes one of a few tones by how
 light it is, so all of them look like one set and take the colors of the button they are on.
 
 The game's movie player gets along with straight lines and fills. So curves become short lines, and a
 hole becomes part of the outline by a cut to it.
 
 The format, one picture per line: `name|`, then for each shape the letter of its tone (`a` light to `e`
-dark, `z` the shadow of all of it) and its points, two characters for each number.
+dark, `s` a solid symbol, `z` the shadow of all of it) and its points, two characters for each number.
 """
 import glob
 import math
@@ -22,9 +23,8 @@ import xml.etree.ElementTree as ET
 import pathops
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.svgLib.path.parser import parse_path
-from fontTools.ttLib import TTFont
 
-from art_list import DRAWN, FLUENT, PHOSPHOR
+from art_list import DRAWN, FLUENT, OWN, PHOSPHOR
 
 SIZE = 32.0
 # How far a line may be off the curve.
@@ -266,20 +266,39 @@ def lifted(parts):
     return power
 
 
-def glyph(folder, style, name):
-    """The shapes of one of Phosphor's icons: `[(color, path)]`."""
-    font = TTFont(glob.glob(f"{folder}/{style}/*.ttf")[0])
-    css = open(f"{folder}/{style}/style.css", encoding="utf-8").read()
-    codes = re.findall(r"\.ph-" + style + r"\.ph-" + name + r":(before|after) \{\s*content: \"\\([0-9a-f]+)\"", css)
-    glyphs, cmap, em = font.getGlyphSet(), font.getBestCmap(), font["head"].unitsPerEm
-    out = []
-    for _, code in codes:
-        pen = DecomposingRecordingPen(glyphs)
-        glyphs[cmap[int(code, 16)]].draw(pen)
-        top = font["hhea"].ascent
-        contours = [[(x * SIZE / em, (top - y) * SIZE / em) for x, y in c] for c in flatten(pen)]
-        out.append(("#808080" if len(codes) > 1 and not out else "#ffffff", path_of(contours), 1.0))
-    return out
+def solid(path):
+    """The text of a symbol in one color, from a path of 256 x 256."""
+    small = path_of([[(x / 8, y / 8) for x, y in c] for c in contours_of(path)], True)
+    return "".join("s" + points(s) for s in pieces(small))
+
+
+def drawing(parts):
+    path = pathops.Path()
+    for d in parts:
+        pen = DecomposingRecordingPen({})
+        parse_path(d, pen)
+        pen.replay(path.getPen())
+    return path
+
+
+def symbol(folder, name):
+    """One of Phosphor's icons."""
+    path = drawing(re.findall(r'<path d="([^"]+)"', open(f"{folder}/fill/{name}-fill.svg", encoding="utf-8").read()))
+    path.simplify(fix_winding=True)
+    return solid(path)
+
+
+def own(shapes, lines, width=16):
+    """What is either on a shape or on a line, but not on both."""
+    path = drawing(shapes)
+    path.simplify(fix_winding=True)
+    if lines:
+        line = drawing(lines)
+        line.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+        line.convertConicsToQuads()
+        line.simplify(fix_winding=True)
+        path = pathops.op(path, line, pathops.PathOp.XOR, fix_winding=True)
+    return solid(path)
 
 
 def main():
@@ -289,8 +308,10 @@ def main():
         options = more[0] if more else {}
         layers = [l for i, l in enumerate(fluent(folder, source)) if i not in options.get("without", ())]
         made[name] = art(layers, options.get("flip", False), options.get("tones", {}))
-    for name, (style, source) in PHOSPHOR.items():
-        made[name] = art(glyph(phosphor, style, source), False, {})
+    for name, source in PHOSPHOR.items():
+        made[name] = symbol(phosphor, source)
+    for name, (shapes, lines) in OWN.items():
+        made[name] = own(shapes, lines)
     for name, text in DRAWN.items():
         made[name] = art(svg(f'<svg xmlns="http://www.w3.org/2000/svg">{text}</svg>'), False, {})
     lines = [f"{name}|{made[name]}" for name in sorted(made)]
@@ -318,3 +339,5 @@ def chunks(lines):
     yield now
 
 
+if __name__ == "__main__":
+    main()

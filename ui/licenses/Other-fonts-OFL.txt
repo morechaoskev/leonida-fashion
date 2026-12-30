@@ -1,4 +1,4 @@
-The fonts of the screen besides Manrope. Each one is under the SIL Open Font License 1.1, whose text is
+The fonts the brands are written in; the menu itself uses Inter. Each one is under the SIL Open Font License 1.1, whose text is
 at the end. The files in ../ have only some of their letters, and names of their own.
 
 Abril Fatface: Copyright (c) 2011, Copyright (c) 2011, TypeTogether (www.type-together.com), with Reserved Font Names "Abril" and "Abril Fatface"

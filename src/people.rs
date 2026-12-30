@@ -14,6 +14,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+use viper::appearance::Item;
 use viper::commands::Args;
 use viper::{DamageType, Error, Flow, Game, Model, Ped, ScriptHandle};
 
@@ -64,6 +65,8 @@ struct State {
     coming: Option<Model>,
     /// Who the player became, until someone asks.
     news: Option<Model>,
+    /// What they had on before, for the one they become to wear.
+    carried: Option<Vec<Item>>,
     /// The body made here that the player is in, or was in last.
     mine: Option<ScriptHandle>,
     /// The bodies the player left for one made here, hidden, the last one at the end.
@@ -211,6 +214,21 @@ impl People {
         self.0.borrow_mut().news.take()
     }
 
+    /// Whether clothes came along with the player to who they are now, and those clothes.
+    pub fn carries(&self) -> bool {
+        let s = self.0.borrow();
+        s.coming.is_none() && s.carried.is_some()
+    }
+
+    pub fn carried(&self) -> Vec<Item> {
+        self.0.borrow().carried.clone().unwrap_or_default()
+    }
+
+    /// They are on, or don't go on.
+    pub fn drop_carried(&self) {
+        self.0.borrow_mut().carried = None;
+    }
+
     /// Which main character the player is, whatever they look like. `kept` is who each of them is
     /// built as.
     pub fn lead(&self, g: &Game<'_>, kept: [Option<Model>; 2]) -> Option<usize> {
@@ -226,14 +244,18 @@ impl People {
         s.lead
     }
 
-    /// Turns the player into this model. `kept` is who each main character is built as.
-    pub fn turn_into(&self, g: &Game<'_>, dresser: &Dresser, model: Model, kept: [Option<Model>; 2]) -> Answer {
+    /// Turns the player into this model. `kept` is who each main character is built as. `carry`: what they have on
+    /// comes along.
+    pub fn turn_into(&self, g: &Game<'_>, dresser: &Dresser, model: Model, kept: [Option<Model>; 2], carry: bool) -> Answer {
         ready(g)?;
         dresser.end_trial(g);
+        let is_person = |m: Model| !is_animal_model(m);
+        let worn = (carry && is_person(model) && model_now(g).is_some_and(is_person)).then(|| dresser.worn(g).items);
         let id = {
             let mut s = self.0.borrow_mut();
             s.job += 1;
             s.coming = Some(model);
+            s.carried = worn.filter(|w| !w.is_empty());
             s.job
         };
         let (me, dresser, until) = (self.clone(), dresser.clone(), g.now_ms() + MODEL_MS);
@@ -259,7 +281,10 @@ impl People {
                     return Ok(Flow::Continue);
                 }
                 Err(e) => {
-                    me.0.borrow_mut().coming = None;
+                    {
+                        let mut s = me.0.borrow_mut();
+                        (s.coming, s.carried) = (None, None);
+                    }
                     let why = match e {
                         Error::ModelStreaming => "this character took too long to load; try again".to_string(),
                         e => dress::reason(e),
@@ -289,7 +314,7 @@ impl People {
         stop_later(g, old);
         let (me, dresser) = (self.clone(), dresser.clone());
         g.after(DRESS_MS, move |g| {
-            if me.0.borrow().job == id && dresser.is_bare(g) {
+            if me.0.borrow().job == id && !me.carries() && dresser.is_bare(g) {
                 viper::log!("the new character has no clothes; putting an outfit of theirs on");
                 if let Err(why) = me.own_outfit(g, &dresser, 0, true) {
                     viper::log!("no outfit: {why}");
@@ -308,7 +333,7 @@ impl People {
         let made_here = {
             let mut s = self.0.borrow_mut();
             s.job += 1;
-            s.coming = None;
+            (s.coming, s.carried) = (None, None);
             s.mine.is_some() && s.mine == body_now(g)
         };
         if made_here {
@@ -337,7 +362,7 @@ impl People {
         // The game made this main character as somebody else when it loaded: make a new one. That one's
         // outfit stays until then.
         if model_now(g) != Some(own) {
-            return self.turn_into(g, dresser, own, [None; 2]);
+            return self.turn_into(g, dresser, own, [None; 2], false);
         }
         Ok(())
     }

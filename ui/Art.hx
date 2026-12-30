@@ -10,9 +10,11 @@ class Art {
 	static inline var MOST = 3248;
 	static inline var LETTER_A = 97;
 	static inline var SHADOW = 25;
+	static inline var SOLID = 18;
 
-	/** The colors of the buttons. */
-	static var FLAVORS = [0xF0468C, 0x8A5CF0, 0x4C8DF5, 0x12AFC6, 0x3FBF7A, 0xFF8436, 0x6E7599, 0xE9A91C, 0xE5484D];
+	/** The colors of the tiles, light and dark: pink, violet, blue, teal, green, orange, graphite, gold, red. */
+	static var LIGHT = [0xFF7AB8, 0xB08BFF, 0x5FB2FF, 0x4FD6E3, 0x5FE08D, 0xFFB057, 0xA4AAC4, 0xFFD75A, 0xFF8078];
+	static var DARK = [0xE8317F, 0x7A45EA, 0x2576F0, 0x0E9DB8, 0x22A85A, 0xF5741C, 0x5C6380, 0xE9A012, 0xE2373F];
 
 	/** Every shape by the name of its picture. */
 	static var shapes:Dynamic;
@@ -43,7 +45,9 @@ class Art {
 	static function next(g:Graphics, d:String, at:Int, x:Float, y:Float, size:Float, colors:Array<Int>):Int {
 		var tone = StringTools.fastCodeAt(d, at) - LETTER_A, end = at + 1;
 		while (end < d.length && StringTools.fastCodeAt(d, end) < LETTER_A) end += 4;
-		if (tone < SHADOW) {
+		if (tone == SOLID) {
+			solid(g, d, at + 1, end, x, y, size, colors);
+		} else if (tone < SHADOW) {
 			g.beginFill(colors[tone], 1);
 			outline(g, d, at + 1, end, x, y, size / MOST);
 		} else if (colors[5] >= 0) {
@@ -51,6 +55,16 @@ class Art {
 			outline(g, d, at + 1, end, x, y + size * 0.045, size / MOST);
 		}
 		return end;
+	}
+
+	/** A symbol of one piece: its shadow, then the symbol, a little darker towards its foot. */
+	static function solid(g:Graphics, d:String, from:Int, to:Int, x:Float, y:Float, size:Float, colors:Array<Int>) {
+		if (colors[5] >= 0) {
+			g.beginFill(colors[5], 0.28);
+			outline(g, d, from, to, x, y + size * 0.045, size / MOST);
+		}
+		Paint.pour(g, x, y, size, size, [colors[0], colors[1]], [1, 1], [90, 255], true);
+		outline(g, d, from, to, x, y, size / MOST);
 	}
 
 	static function outline(g:Graphics, d:String, from:Int, to:Int, x:Float, y:Float, k:Float) {
@@ -67,12 +81,13 @@ class Art {
 		return (StringTools.fastCodeAt(d, at) - FIRST) * BASE + StringTools.fastCodeAt(d, at + 1) - FIRST;
 	}
 
-	/** A picture on its button, 36 x 36: `name:color` for a thing, `@number` for a brand. */
+	/** A picture on its tile, 36 x 36: `name:color` for a thing, `@number` for a brand. */
 	public static function button(g:Graphics, key:String) {
 		var brand = key.charAt(0) == "@", at = key.indexOf(":");
-		var color = brand ? Brand.color(key) : FLAVORS[Std.parseInt(key.substr(at + 1))];
-		Paint.gel(g, 0, 0, 36, 36, 11, color);
-		draw(g, brand ? Brand.picture(key) : key.substr(0, at), 5.5, 5, 25, Paint.tones(color));
+		var n = brand ? 0 : Std.parseInt(key.substr(at + 1)), own = brand ? Brand.color(key) : 0;
+		var light = brand ? Paint.mix(own, 0xFFFFFF, 0.30) : LIGHT[n], dark = brand ? Paint.mix(own, 0x000000, 0.06) : DARK[n];
+		Paint.gel(g, 0, 0, 36, 36, 10, light, dark);
+		draw(g, brand ? Brand.picture(key) : key.substr(0, at), 5.5, 5.5, 25, Paint.tones(dark));
 	}
 }
 

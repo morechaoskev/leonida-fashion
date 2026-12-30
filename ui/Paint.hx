@@ -10,27 +10,42 @@ import flash.geom.Matrix;
  */
 class Paint {
 	public static inline var TEXT = 0xFFFFFF;
-	public static inline var SOFT = 0xE4E4EC;
-	public static inline var MUTED = 0xC2C3CC;
-	/** Text on the highlight. */
+	public static inline var SOFT = 0xE6E6EE;
+	public static inline var MUTED = 0xB4B6C2;
+	/** Text on something bright. */
 	public static inline var INK = 0x0B0B12;
-	public static inline var PINK = 0xFFFFFF;
-	public static inline var VIOLET = 0xC9CCD3;
-	public static inline var MINT = 0x72F0AA;
+	public static inline var PINK = 0xFF5FB0;
+	public static inline var VIOLET = 0xA57BFF;
+	public static inline var BLUE = 0x45B6FF;
+	public static inline var MINT = 0x6FF0AC;
 	public static inline var GOLD = 0xFFD60A;
-	static inline var NIGHT = 0x0E0F16;
 
-	/** The colors of a soap bubble, from left to right. */
-	static var HOLO:Array<UInt> = [0xFFFFFF, 0xD5D8DE, 0xEDEFF2, 0xFFFFFF];
-	static var EVEN = [0, 85, 170, 255];
-	static var FULL = [1.0, 1.0, 1.0, 1.0];
+	/** The colors of the mod, from left to right. */
+	static var DAWN:Array<UInt> = [PINK, VIOLET, BLUE];
+	static var THIRDS = [0, 122, 255];
 
 	/** A quarter of a circle: how far along it is at each of its points. */
-	static var ARC = [0.0, 0.1951, 0.3827, 0.5556, 0.7071, 0.8315, 0.9239, 0.9808, 1.0];
+	static var CIRCLE = [0.0, 0.1951, 0.3827, 0.5556, 0.7071, 0.8315, 0.9239, 0.9808, 1.0];
+	/** The corner of an iPhone: it starts earlier and turns more softly than a circle. */
+	static var SMOOTH = [0.0, 0.2646, 0.4038, 0.5133, 0.6048, 0.6829, 0.7503, 0.8085, 0.8585, 0.9009, 0.9359, 0.9636, 0.9838, 0.996, 1.0];
+	/** How much earlier. */
+	static inline var REACH = 1.5287;
+
+	/** The one that is drawn now. */
+	static var arc = CIRCLE;
+
+	/** Chooses the corner for a box; returns how far it reaches. What is as round as can be stays a circle. */
+	static function reach(w:Float, h:Float, r:Float):Float {
+		var far = r * REACH;
+		var smooth = far <= Math.min(w, h) / 2 + 0.01;
+		arc = smooth ? SMOOTH : CIRCLE;
+		return smooth ? far : r;
+	}
 
 	/** One corner around `cx, cy`, from the point (`ax`, `ay`) to (`bx`, `by`), both one unit away. */
 	static function corner(g:Graphics, cx:Float, cy:Float, ax:Float, ay:Float, bx:Float, by:Float) {
-		for (i in 0...9) g.lineTo(cx + ax * ARC[8 - i] + bx * ARC[i], cy + ay * ARC[8 - i] + by * ARC[i]);
+		var n = arc.length - 1;
+		for (i in 0...n + 1) g.lineTo(cx + ax * arc[n - i] + bx * arc[i], cy + ay * arc[n - i] + by * arc[i]);
 	}
 
 	/** The way around a rounded box, starting and ending at the left end of its top edge. */
@@ -52,18 +67,20 @@ class Paint {
 
 	/** A rounded box in the color that was begun. */
 	public static function shape(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float) {
-		g.moveTo(x + r, y);
-		around(g, x, y, w, h, r);
+		var q = reach(w, h, r);
+		g.moveTo(x + q, y);
+		around(g, x, y, w, h, q);
 		g.endFill();
 	}
 
 	/** Once around outside, once back inside. */
 	static function ring(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, t:Float) {
-		g.moveTo(x + r, y);
-		around(g, x, y, w, h, r);
-		g.lineTo(x + r, y + t);
-		back(g, x + t, y + t, w - 2 * t, h - 2 * t, r - t);
-		g.lineTo(x + r, y);
+		var q = reach(w, h, r);
+		g.moveTo(x + q, y);
+		around(g, x, y, w, h, q);
+		g.lineTo(x + q, y + t);
+		back(g, x + t, y + t, w - 2 * t, h - 2 * t, q - t);
+		g.lineTo(x + q, y);
 		g.endFill();
 	}
 
@@ -90,9 +107,14 @@ class Paint {
 		shape(g, x, y, w, h, r);
 	}
 
-	/** A rounded box in the colors of a soap bubble. */
-	public static function holo(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, down:Bool) {
-		pour(g, x, y, w, h, HOLO, FULL, EVEN, down);
+	/** Begins a fill in the colors of the mod. */
+	public static function dawnFill(g:Graphics, x:Float, y:Float, w:Float, h:Float) {
+		pour(g, x, y, w, h, DAWN, [1.0, 1.0, 1.0], THIRDS, false);
+	}
+
+	/** A rounded box in the colors of the mod. */
+	public static function dawn(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, alpha:Float, down:Bool) {
+		pour(g, x, y, w, h, DAWN, [alpha, alpha, alpha], THIRDS, down);
 		shape(g, x, y, w, h, r);
 	}
 
@@ -102,14 +124,14 @@ class Paint {
 		ring(g, x, y, w, h, r, t);
 	}
 
-	public static function holoEdge(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, t:Float, alpha:Float) {
-		pour(g, x, y, w, h, HOLO, [alpha, alpha, alpha, alpha], EVEN, false);
+	public static function dawnEdge(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, t:Float, alpha:Float) {
+		pour(g, x, y, w, h, DAWN, [alpha, alpha, alpha], THIRDS, false);
 		ring(g, x, y, w, h, r, t);
 	}
 
-	/** The outline of a box with light from above. */
-	static function rim(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, t:Float, top:Float, low:Float) {
-		pour(g, x, y, w, h, [0xFFFFFF, 0xFFFFFF], [top, low], [0, 255], true);
+	/** The outline of a box with light from above: how bright it is at the top, on the sides and at the bottom. */
+	public static function rim(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, t:Float, top:Float, side:Float, low:Float) {
+		pour(g, x, y, w, h, [0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF], [top, side, side, low], [0, 70, 200, 255], true);
 		ring(g, x, y, w, h, r, t);
 	}
 
@@ -122,45 +144,45 @@ class Paint {
 		return Std.int(from + (to - from) * t + 0.5) << at;
 	}
 
-	/** A tile of clear glass, like a home screen icon. The color is left out. */
-	public static function gel(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, color:Int) {
-		blend(g, x, y, w, h, r, 0xFFFFFF, 0.28, 0xFFFFFF, 0.12, true);
-		shine(g, x + 1, y + 1, w - 2, h - 2, r - 1, 3, 0.22);
-		shine(g, x, y, w, h, r, 1.2, 0.90);
+	/** A tile like the icon of an app: its color from light to dark, and light on its upper edge. */
+	public static function gel(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, light:Int, dark:Int) {
+		box(g, x, y + 1.2, w, h, r, 0x000000, 0.22);
+		blend(g, x, y, w, h, r, light, 1, dark, 1, true);
+		rim(g, x, y, w, h, r, 1, 0.62, 0.12, 0.20);
 	}
 
-	/** The colors of a picture on a button: white, with soft gray for its depth. */
-	public static function tones(color:Int):Array<Int> {
-		return [0xFFFFFF, 0xF4F5F7, 0xDDE0E5, 0xA6AAB2, 0x4A4D55, 0x6A6E77];
+	/** The colors of a picture on a tile: white, and less of it for its depth. */
+	public static function tones(dark:Int):Array<Int> {
+		return [0xFFFFFF, mix(0xFFFFFF, dark, 0.13), mix(0xFFFFFF, dark, 0.32), mix(0xFFFFFF, dark, 0.56), mix(dark, 0x000000, 0.28), mix(dark, 0x000000, 0.62)];
 	}
 
-	/** Light caught on two opposite corners of a piece of glass. */
-	public static function shine(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float, t:Float, a:Float) {
-		var m = new Matrix();
-		m.createGradientBox(w, h, 0.7854, x, y);
-		g.beginGradientFill(GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF], [a, a * 0.22, a * 0.06, a * 0.18, a * 0.8], [0, 55, 128, 200, 255], m);
-		ring(g, x, y, w, h, r, t);
-	}
-
-	/** Clear glass: the game shows through, with a dark edge and a bright rim around it. */
+	/** Clear glass: the game shows through, tinted pink and blue, with light from above on its edge. */
 	public static function glass(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float) {
-		for (i in 0...4) box(g, x - 3 * i - 2, y - 2 * i, w + 6 * i + 4, h + 5 * i + 6, r + 3 * i, 0x000000, 0.045);
-		// Neutral smoked glass: dark enough to read on, with frost that is lighter at the top.
-		box(g, x, y, w, h, r, 0x24262A, 0.66);
-		blend(g, x, y, w, h, r, 0xFFFFFF, 0.15, 0xFFFFFF, 0.04, true);
-		edge(g, x, y, w, h, r, 7, 0xFFFFFF, 0.035);
-		shine(g, x + 1, y + 1, w - 2, h - 2, r - 1, 9, 0.11);
-		shine(g, x + 1, y + 1, w - 2, h - 2, r - 1, 3.5, 0.20);
-		shine(g, x, y, w, h, r, 1.4, 0.95);
-		edge(g, x, y, w, h, r, 1, 0xFFFFFF, 0.22);
+		for (i in 0...6) box(g, x - 2.5 * i - 1, y - 1.5 * i + 3, w + 5 * i + 2, h + 4.5 * i + 2, r + 2.5 * i, 0x000000, 0.035);
+		box(g, x, y, w, h, r, 0x16171D, 0.70);
+		tint(g, x, y, w, h, r);
+		pour(g, x, y, w, h, [0xFFFFFF, 0xFFFFFF, 0xFFFFFF], [0.10, 0.035, 0.02], [0, 60, 255], true);
+		shape(g, x, y, w, h, r);
+		edge(g, x - 1, y - 1, w + 2, h + 2, r + 1, 1.2, 0x000000, 0.38);
+		rim(g, x + 1, y + 1, w - 2, h - 2, r - 1, 5, 0.10, 0.02, 0.04);
+		rim(g, x, y, w, h, r, 1.3, 0.72, 0.16, 0.30);
 	}
 
-	/** A drop of glass over the chosen thing. */
+	/** A breath of pink at the upper left, of blue at the lower right. */
+	static function tint(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float) {
+		var m = new Matrix();
+		m.createGradientBox(w, h, 0.95, x, y);
+		g.beginGradientFill(GradientType.LINEAR, [PINK, PINK, BLUE, BLUE], [0.20, 0, 0, 0.18], [0, 112, 138, 255], m);
+		shape(g, x, y, w, h, r);
+	}
+
+	/** The pane over the chosen thing: glass in the colors of the mod. */
 	public static function lens(g:Graphics, x:Float, y:Float, w:Float, h:Float, r:Float) {
-		box(g, x - 2, y + 2, w + 4, h + 2, r + 2, 0x000000, 0.16);
-		blend(g, x, y, w, h, r, 0xFFFFFF, 0.30, 0xFFFFFF, 0.16, true);
-		shine(g, x + 1, y + 1, w - 2, h - 2, r - 1, 5, 0.26);
-		shine(g, x, y, w, h, r, 1.5, 1);
+		box(g, x - 1, y + 2, w + 2, h + 1, r + 1, 0x000000, 0.14);
+		box(g, x, y, w, h, r, 0xFFFFFF, 0.12);
+		dawn(g, x, y, w, h, r, 0.46, false);
+		blend(g, x, y, w, h, r, 0xFFFFFF, 0.16, 0xFFFFFF, 0, true);
+		rim(g, x, y, w, h, r, 1.2, 0.80, 0.22, 0.34);
 	}
 
 	/** The sign of something that is worn. */
@@ -174,37 +196,5 @@ class Paint {
 		g.lineTo(cx + 4.5, cy - 2.1);
 		g.lineTo(cx - 1.0, cy + 3.7);
 		g.endFill();
-	}
-
-	/** A thin ring, twice `a` wide and twice `b` high. */
-	public static function orbit(g:Graphics, cx:Float, cy:Float, a:Float, b:Float, t:Float, color:Int, alpha:Float) {
-		g.beginFill(color, alpha);
-		g.moveTo(cx + a, cy);
-		for (i in 0...41) g.lineTo(cx + a * Math.cos(i * 0.15708), cy + b * Math.sin(i * 0.15708));
-		for (i in 0...41) g.lineTo(cx + (a - t) * Math.cos(i * 0.15708), cy - (b - t) * Math.sin(i * 0.15708));
-		g.endFill();
-	}
-
-	/** How bright a star is, `t` (0 to 1) of the way from one flash to the next. */
-	public static function twinkle(t:Float):Float {
-		return t < 0.5 ? Math.sin(t * 6.2832) : 0;
-	}
-
-	/** A star with four points. */
-	public static function star(g:Graphics, r:Float, color:Int, alpha:Float) {
-		g.beginFill(color, alpha);
-		g.moveTo(0, -r);
-		for (i in 0...4) ray(g, r, i);
-		g.endFill();
-	}
-
-	/** From one point of the star around to the next. */
-	static function ray(g:Graphics, r:Float, i:Int) {
-		var x = [0.0, 1.0, 0.0, -1.0], y = [-1.0, 0.0, 1.0, 0.0], n = (i + 1) % 4;
-		for (k in 1...7) {
-			var t = k / 6, s = 1 - t;
-			// A curve that is pulled to the middle.
-			g.lineTo(r * (s * s * x[i] + t * t * x[n] + 0.10 * s * t * (x[i] + x[n])), r * (s * s * y[i] + t * t * y[n] + 0.10 * s * t * (y[i] + y[n])));
-		}
 	}
 }

@@ -4,10 +4,9 @@
 
 A wardrobe menu for GTA VI on PC by **morechaoskev**, called Wardrobe Fashion up to version 0.5.1. Press
 **F3** to try on clothes, hair, tattoos, jewelry and hats, save whole outfits, change the shape of your body,
-browse by brand, or turn into anyone in the game. It is one file and needs no other mod.
+browse by brand, or turn into anyone in the game. It needs no other mod.
 
 **[Download the latest version](https://github.com/morechaoskev/leonida-fashion/releases/latest)** ·
-[Test version 0.7.0](https://github.com/morechaoskev/leonida-fashion/releases/tag/v0.7.0) ·
 [Mod page](https://gta6-mods.fr/en/wardrobe-fashion/) · [Full guide](docs/GUIDE.md) ·
 [What's new](CHANGELOG.md) · [Building from source](docs/BUILDING.md)
 
@@ -16,11 +15,13 @@ browse by brand, or turn into anyone in the game. It is one file and needs no ot
 | ![90 brands](docs/images/2-brands.jpg) | ![Search](docs/images/3-cross-patch-jeans.jpg) |
 | ![Tattoos of anyone](docs/images/4-tattoos.jpg) | ![Body shape](docs/images/5-body-shape.jpg) |
 | ![Your look stays](docs/images/6-your-look-stays.jpg) | ![Layers](docs/images/7-caps-and-chains.jpg) |
+| ![Anyone's look](docs/images/8-anyones-look.jpg) | ![Settings](docs/images/9-settings.jpg) |
 
 - **Outfits.** Save all you have on and put it on again with one press.
-- **Your look stays.** Clothes, hair, beards and chains come back after loading, rides, missions and cutscenes.
+- **Your look stays.** Clothes, hair, beards and chains come back after loading, rides, missions and cutscenes, and
+  your clothes stay on when you take somebody's look.
 - **90 brands.** Each has its own page, and the search knows the real brand players see in it, like Nike for Eris.
-- **Anyone's look on Jason or Lucia.** Somebody else's face, body or whole look, while they stay themselves (in the 0.7.0 test version).
+- **Anyone's look on Jason or Lucia.** Somebody else's face, body or whole look, while they stay themselves.
 - **Turn into anyone.** 2,432 people and 261 animals, until you change back.
 - **Body shape.** Sliders for weight, muscle and each part of the body.
 - **Tattoos of anyone.** All of one character's tattoos, or only some.
@@ -29,18 +30,32 @@ browse by brand, or turn into anyone in the game. It is one file and needs no ot
 
 ## Install
 
-1. Close the game and open the folder your mods load from:
-   - **VODKA:** the `mods` folder beside `vodka.exe`. In VODKA's launcher, **Mods → Folders → Open folder**
-     opens it; Americas Launcher keeps VODKA in `%LOCALAPPDATA%\vodka`.
-   - **VISE:** the `plugins` folder beside the program that runs the game.
-2. Put `LeonidaFashion.asi` into it, straight in, not in a folder of its own. One of the two folders is
-   enough; if the file is in both, only one of them runs.
-3. Start the game. A few seconds after you are in, a message says the wardrobe is ready. Press **F3**.
+1. Right-click the zip, choose **Extract All**, and open the new folder.
+2. Start `Install.bat`. It finds your launcher, puts the mod into its `mods` folder and checks that it stays
+   there. If Windows shows a blue window, click **More info**, then **Run anyway**.
+3. Start the game while that window is open: it tells you when the mod runs. Then press **F3**.
+
+It knows VODKA, LARP More Better and the other larps, Nerr, Tequila, darner, Clancy, jaxe, VIctory and more. If
+it can't find yours, drag the launcher's folder onto `Install.bat`.
+
+**By hand,** copy `LeonidaFashion.asi` into the folder your launcher loads mods from, straight in, not in a folder
+of its own. That one file is all you need: it works without VISE and without VIper.
+
+| Launcher | Folder |
+|---|---|
+| VODKA | `mods` beside `vodka.exe`, most often `%LOCALAPPDATA%\VODKA\mods` |
+| LARP More Better | `mods` beside `larp-launcher.exe`, or `%LOCALAPPDATA%\larp\mods` |
+| LARP, Nerr | `mods` in the launcher's main folder, or `%LOCALAPPDATA%\larp\mods` |
+| Tequila, darner | `mods` beside `tequila.exe` or `darner.exe` |
+| Clancy, jaxe | `mods` in the launcher's main folder |
+| VIctory | `%LOCALAPPDATA%\victory\mods` |
+| VISE | `plugins` beside `vise_core.dll` |
+| VIper | `viper_wardrobe_fashion.dll` into `%LOCALAPPDATA%\VIper\mods` |
 
 With VODKA, **Native mods** has to be on in the launcher's **Mods** tab. Game version 1.0.2.1 is the one
 the mod knows; with another it does nothing and says so in its log.
 
-**To update,** close the game and replace the file. If you still have `WardrobeFashion.asi`, the mod under its
+**To update,** close the game and start `Update.bat`, or replace the file yourself. If you still have `WardrobeFashion.asi`, the mod under its
 old name, delete that one: two copies never run at once, but the older file is of no use any more. Your saved
 looks and settings come along by themselves at the first start.
 
@@ -79,9 +94,11 @@ All controls are in the [guide](docs/GUIDE.md#the-menu).
 
 ## If it doesn't open
 
-- Check that `LeonidaFashion.asi` is straight in `vodka\mods` or VISE's `plugins` folder.
-- Coming from 0.3.0 or older, delete `viper_wardrobe_fashion.dll` from `%LOCALAPPDATA%\VIper\mods`.
-- Logs are in `%LOCALAPPDATA%\LeonidaFashion\mods`. If there are none, nothing loaded the file.
+- Start `Check.bat`, then the game. It says what is wrong and writes `Leonida Fashion report.txt`. Post that file in
+  the [issues](https://github.com/morechaoskev/leonida-fashion/issues).
+- **LARP More Better:** take 0.9.0 or newer of this mod, and start with the normal Play button. A clean launch and
+  safe mode, which can follow a crash, load no mods.
+- If the file is gone from the `mods` folder, your virus scanner took it away: allow it there.
 
 ## Credits
 
@@ -102,6 +119,7 @@ Under the GPL (3.0 or later):
   when Jason or Lucia wear it.
 - [Lucia Morph](https://github.com/ssyst3mfr/lucia-morph): that a main character stays who they are with other
   pieces on, and what the two are made of.
+- [ShutterSix](https://github.com/t12lve/ShutterSix): that a clip of the face has to start again before it ends.
 - VIper's Better Outfit Layers: that the game lets a character wear several pieces of one kind.
 - [VIper](https://github.com/viper-community/viper): the framework the mod is written with and which is
   built into the file, how to find and hook the running game, the list of what NPCs wear, and how to build
@@ -120,17 +138,24 @@ From notes only, without any code of it:
 - [ExtendedShops](https://github.com/iMex6K/ExtendedShops): that clothing sets must not be given back and
   asked for in one moment.
 
+Names of the game's clips for the face come from
+[OnlyMoisties' list](https://github.com/OnlyMoisties/gta6-native-db), and how long they are from the
+[Florinida Research Library](https://github.com/ItsMK1/florinida-research-library).
+
 Names of the game's files, which say what shape a piece has and whose body it is made for:
 
 - [OpenVI-CE's strings database](https://github.com/OpenVI-CE-Team/GTA6-StringsDatabase), as collected by
   [Vice Viewer VI](https://github.com/rpfexplorer/ViceViewerVI). The mod has only hashes of them.
 
-The screen uses shapes from Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) and
-[Phosphor Icons](https://github.com/phosphor-icons/web) (both MIT), and the fonts
-[Unbounded](https://github.com/googlefonts/unbounded), [Mr Dafoe](https://fonts.google.com/specimen/Mr+Dafoe)
-and [Manrope](https://github.com/googlefonts/manrope). The brands are written in about 70 fonts from
+The menu's symbols are from [Phosphor Icons](https://github.com/phosphor-icons/core), those of the brands from
+Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) (both MIT), and a few are drawn here. Its
+font is [Inter](https://github.com/rsms/inter). The brands are written in about 70 fonts from
 [Google Fonts](https://github.com/google/fonts). All fonts are under the SIL Open Font License. The licenses
-and the list of the fonts are in [`ui/licenses/`](ui/licenses/).
+and the list of the fonts are in [`ui/licenses/`](ui/licenses/). The logo and the sounds are made for this mod (`ui/make_logo.py`,
+`ui/make_sounds.py`).
+
+How the game keeps what a character owns was learned from
+[Kerosene](https://github.com/ACDevkit/Kerosene) (MIT).
 
 ## License
 

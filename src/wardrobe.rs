@@ -1429,6 +1429,32 @@ impl Wardrobe {
         worn.iter().filter(|i| !is_clothing(i)).chain(look.iter().filter(is_clothing)).copied().collect()
     }
 
+    /// `base` with the clothes of another body, as far as `limit` says that they fit. `halves`: those of the body
+    /// below them; `None` if usual clothes don't fit it at all. If there is nothing to be dressed in, only the
+    /// jewelry, hats and glasses change.
+    pub fn with_carried(&self, base: &[Item], carried: &[Item], limit: Limit, halves: Option<&[Item]>) -> Vec<Item> {
+        let suits = |p: &Piece| match halves {
+            Some(_) => limit.allows(p.who, p.group),
+            None => p.who == Who::Anyone && !self.is_garment(p.kind),
+        };
+        let fits = |i: &&Item| self.is_clothing(i.hash) && !self.is_carried(i.hash) && self.find(i.hash).is_some_and(suits);
+        let new: Vec<Item> = carried.iter().filter(fits).copied().collect();
+        let is_garment = |i: &Item| !is_default_underwear(i.hash) && self.find(i.hash).is_some_and(|p| self.is_garment(p.kind));
+        let is_dressed = new.iter().any(is_garment);
+        let stays = |i: &&Item| match is_dressed {
+            true => !self.is_clothing(i.hash),
+            false => !new.iter().any(|n| n.hash == i.hash || self.swaps(n.hash, i.hash)),
+        };
+        let mut all: Vec<Item> = base.iter().filter(stays).copied().collect();
+        for half in halves.into_iter().flatten().filter(|_| is_dressed) {
+            if !all.iter().any(|i| i.hash == half.hash) {
+                all.push(*half);
+            }
+        }
+        all.extend(new);
+        all
+    }
+
     /// Whether somebody has just this outfit on, or just its clothes. What the menu doesn't have doesn't count, and
     /// neither does the underwear that comes and goes by itself.
     pub fn is_look_on(&self, worn: &[Item], look: &[Item], only_clothes: bool) -> bool {
@@ -1661,20 +1687,20 @@ pub mod tests {
     }
 
     pub const HAIR: u32 = 1;
-    const SKIN: u32 = 2;
+    pub const SKIN: u32 = 2;
     pub const TEE: u32 = 3;
     const TEE2: u32 = 4;
     const JACKET: u32 = 5;
     const PANTS: u32 = 6;
     const DRESS: u32 = 7;
-    const SHOES: u32 = 8;
+    pub const SHOES: u32 = 8;
     const BARE: u32 = 9;
     pub const HAIR2: u32 = 10;
     const UNKNOWN: u32 = 11;
     const HOODIE: u32 = 12;
-    const CHAIN: u32 = 13;
+    pub const CHAIN: u32 = 13;
     const CHAIN2: u32 = 14;
-    const INK: u32 = 15;
+    pub const INK: u32 = 15;
     const HAT: u32 = 16;
     const RING: u32 = 17;
 
@@ -2351,6 +2377,24 @@ pub mod tests {
         // One more on is another outfit, and nothing at all is none.
         assert!(!w.is_look_on(&worn(&[HAIR, SKIN, JACKET, PANTS, HAT]), &look, true));
         assert!(!w.is_look_on(&on, &[], true) && !w.is_look_on(&[], &[], false));
+    }
+
+    #[test]
+    fn clothes_come_along_to_another_body_as_far_as_they_fit() {
+        let w = small();
+        let (man, woman) = (Limit { female: Some(false), upto: Group::Npc }, Limit { female: Some(true), upto: Group::Npc });
+        let mine = worn(&[HAIR, SKIN, INK, TEE, PANTS, CHAIN, HAT]);
+        let theirs = worn(&[HAIR2, SKIN, JACKET, SHOES, CHAIN2]);
+        let half = worn(&[UNKNOWN]);
+        let on = |limit, halves| hashes(&w.with_carried(&theirs, &mine, limit, halves));
+        // Their hair and skin, my clothes: what they had on goes, shoes too.
+        assert_eq!(on(man, Some(&half)), [SKIN, TEE, PANTS, HAIR2, UNKNOWN, CHAIN, HAT]);
+        // The T-shirt is a man's. The pants are for both.
+        assert_eq!(on(woman, Some(&[])), [SKIN, PANTS, HAIR2, CHAIN, HAT]);
+        // Nothing fits this body: they stay dressed, and get the hat and the chain.
+        let big = on(man, None);
+        assert!([SKIN, JACKET, SHOES, HAIR2, CHAIN, HAT].iter().all(|h| big.contains(h)) && !big.contains(&TEE), "{big:?}");
+        assert_eq!(hashes(&w.with_carried(&theirs, &[], man, Some(&half))), hashes(&theirs), "I had nothing on");
     }
 
     #[test]
