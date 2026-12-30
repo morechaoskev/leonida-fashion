@@ -61,6 +61,9 @@ T 'nothing' { } '-NoGame' @("couldn't find your launcher") @() @() 3
 T 'no_files' { F 'local\VODKA\vodka.exe'; Remove-Item "$script:t\kit\$a" } '-NoGame' @('Extract All') @() @("local\VODKA\mods\$a") 3
 T 'brackets' { F 'pc\my [GTA] & stuff\Tequila\tequila.exe' } '-NoGame' @('OK       Tequila') @("pc\my [GTA] & stuff\Tequila\mods\$a=$a")
 T 'given' { F 'user\deep\in here\darner.exe' } "-NoGame -Where '$root\given\user\deep\in here\ '" @('OK       darner') @("user\deep\in here\mods\$a=$a")
+T 'given_only' { F 'user\v\vodka.exe'; F 'local\larp\mods\other.dll'; F 'local\victory\mods\WardrobeFashion.asi' 'old' } "-NoGame -Where '$root\given_only\user\v '" @('OK       VODKA', 'OK       VIctory') @("user\v\mods\$a=$a", "local\victory\mods\$a=$a") @("local\larp\mods\$a")
+T 'stage' { F 'local\VODKA\vodka.exe'; F 'local\vodka.install-stage.ab12\vodka.exe'; F 'pc\vodka.install-stage.ab12\vodka.exe' } '-NoGame' @('OK       VODKA') @("local\VODKA\mods\$a=$a") @("pc\vodka.install-stage.ab12\mods\$a")
+T 'shared' { F 'local\larp\mods\other.dll' } '-NoGame' @('OK       LARP') @("local\larp\mods\$a=$a")
 T 'given_exe' { F 'user\deep\in here\vodka.exe' } "-NoGame -Where '$root\given_exe\user\deep\in here\vodka.exe '" @('OK       VODKA') @("user\deep\in here\mods\$a=$a")
 T 'victory' { F 'pc\v\victory-nvidia.exe' } '-NoGame' @('OK       VIctory') @("local\victory\mods\$a=$a")
 T 'used_before' { F "pc\unknown\mods\$a" 'old'; LogLine "---- 2026-12-29 10:00:00  LeonidaFashion 0.8.0`r`n[   0.1] loaded from $script:t\pc\unknown\mods\$a`r`n" } '-NoGame' @('OK       Used before') @("pc\unknown\mods\$a=$a")

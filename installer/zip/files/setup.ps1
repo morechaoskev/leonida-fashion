@@ -98,11 +98,13 @@ $Shared = @{
 
 $script:Found = [ordered]@{} # main folder -> launcher
 $script:Vise = @()           # folders with VISE in them
+$script:Given = $false       # the player showed me the launcher
 
 # One launcher, named by a program in its folder.
 function Add-Program([string]$exe) {
     $name = $Programs["$(Leaf $exe)"]
-    if (-not $name -or -not (Is-File $exe)) { return }
+    # VODKA's own setup can leave a half-made copy behind.
+    if (-not $name -or -not (Is-File $exe) -or $exe -like '*.install-stage.*') { return }
     $dir = Up $exe
     if (-not $dir) { return }
     # The program can be in a folder of the launcher.
@@ -227,7 +229,7 @@ function Add-Given([string]$given) {
 function Find-Launchers {
     if ($Where.Trim()) {
         $w = Add-Given $Where
-        if ($script:Found.Count -or $script:Vise) { return }
+        if ($script:Found.Count -or $script:Vise) { $script:Given = $true; return }
         Note "There is no launcher I know in $w, so I look for it myself."
     }
     if (-not $SearchIn) {
@@ -302,7 +304,7 @@ function Get-Places {
     foreach ($s in @('VODKA', "$Local\VODKA\mods"), @('LARP', "$Local\larp\mods"), @('VIctory', $Shared['VIctory']), @('darner', $Shared['darner']),
         @('Vodka-RDNA', "$Roaming\app.vglalala.vodka-rdna\mods"), @('Kovak', $Shared['Kovak']), @('ReVIctory', "$Local\revictory\mods")) {
         $known = @($script:Found.Values | Where-Object { $_.Name -like "$($s[0])*" }).Count
-        if ((Is-Folder $s[1]) -and (-not $known -or (Has-Mod $s[1]))) { & $add $s[0] $s[1] $Asi }
+        if ((Is-Folder $s[1]) -and ((-not $known -and -not $script:Given) -or (Has-Mod $s[1]))) { & $add $s[0] $s[1] $Asi }
     }
     # Where the game took it from before.
     foreach ($f in @(Get-Loaded (Read-From $Log) | Select-Object -Unique)) {
