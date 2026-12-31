@@ -212,12 +212,13 @@ impl Piece {
         Some(if slot == Slot::Suit && self.page == Some("Overalls") { Slot::Bib } else { slot })
     }
 
-    /// The picture of its brand, or of what it is.
+    /// What it is, in its own color and with the sign of its brand if those are known.
     pub fn icon(&self) -> Icon {
-        match (self.brand, self.place) {
-            (Some(b), _) => Icon::Brand(b),
-            (_, Some(place)) => icons::of_page(place, self.page.unwrap_or(""), self.page.unwrap_or(self.page())),
-            _ => Icon::None,
+        let of_kind = self.place.map_or(Icon::None, |p| icons::of_page(p, self.page.unwrap_or(""), self.page.unwrap_or(self.page())));
+        match (of_kind, self.tint, self.brand) {
+            (Icon::Art(name, _), Some(tint), brand) => Icon::Piece(name, tint.letter(), brand),
+            (_, _, Some(brand)) => Icon::Brand(brand),
+            _ => of_kind,
         }
     }
 
@@ -565,6 +566,8 @@ const LOOT: &str = "Stash bags";
 /// The kinds of what the game hangs on a character by itself and takes off again: the bag they carry loot in, and
 /// a parachute.
 pub const CARRIED: [u32; 2] = [0x9EE0_C21A, 0x5138_5A91];
+/// The kind of the straps guns hang on.
+const GUN_STRAP: u32 = 0xE6D5_B700;
 /// Pieces of the game's list that it never draws on anybody: the third of the three-strap high tops (tried twice).
 const NEVER_DRAWN: [u32; 1] = [0x1CE01697];
 
@@ -1296,6 +1299,11 @@ impl Wardrobe {
         self.find(hash).is_some_and(|p| CARRIED.contains(&p.kind) && !p.raw.starts_with("PHONE"))
     }
 
+    /// Whether it is what a gun on the shoulder hangs on. The game puts it on with the gun, and takes it off again.
+    pub fn is_gun_strap(&self, hash: u32) -> bool {
+        self.find(hash).is_some_and(|p| p.kind == GUN_STRAP)
+    }
+
     /// Whether a second one of its kind can go on next to it: clothes, jewelry and tattoos.
     pub fn adds_up(&self, hash: u32) -> bool {
         self.find(hash).is_some_and(|p| p.place.is_some() && (!p.body || p.slot() == Some(Slot::Many)))
@@ -1739,6 +1747,7 @@ pub mod tests {
     pub const BAG: u32 = 90;
     pub const CHUTE: u32 = 91;
     pub const COVER: u32 = 92;
+    pub const STRAP: u32 = 93;
 
     /// A T-shirt, what the game hangs on somebody who carries it, and the cover of a phone.
     pub fn with_loot() -> Wardrobe {
@@ -1747,6 +1756,7 @@ pub mod tests {
             raw(BAG, "", CARRIED[0], false),
             raw(CHUTE, "", CARRIED[1], false),
             raw(COVER, "PHONE_MOD_CASE_M_DEFAULT", CARRIED[0], false),
+            raw(STRAP, "", GUN_STRAP, false),
         ]);
         build(Found { pieces, ..Default::default() }, Index::default(), |_| None)
     }
@@ -1756,6 +1766,9 @@ pub mod tests {
         let w = with_loot();
         assert_eq!([BAG, CHUTE, COVER, TEE, 12345].map(|h| w.is_carried(h)), [true, true, false, false, false]);
         assert_eq!([BAG, CHUTE, TEE].map(|h| w.is_listed(h)), [false, false, true]);
+        // A gun hangs on its strap for hours: that is no reason to leave the clothes alone.
+        assert!(!w.is_carried(STRAP));
+        assert_eq!([STRAP, BAG, TEE, 12345].map(|h| w.is_gun_strap(h)), [true, false, false, false]);
     }
 
     fn worn(hashes: &[u32]) -> Vec<Item> {

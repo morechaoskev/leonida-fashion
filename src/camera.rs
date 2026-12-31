@@ -253,6 +253,8 @@ pub struct Studio {
     /// What the player does with it, and whether they have since the last view.
     steer: Steer,
     steering: bool,
+    /// They look at the other side.
+    flipped: bool,
     /// When it was moved last, in microseconds. 0: it is off.
     moved: u64,
     /// The picture comes from [`smooth`].
@@ -333,12 +335,14 @@ impl Studio {
         self.turn += wrap_angle(v.turn - self.turn);
         self.want.height = v.height;
         self.want.distance = v.distance;
+        self.flipped = false;
         self.let_go();
     }
 
     /// To the other side of the character.
     pub fn flip(&mut self) {
         self.turn += PI;
+        self.flipped = !self.flipped;
         self.let_go();
     }
 
@@ -369,6 +373,17 @@ impl Studio {
 
     pub fn is_on(&self) -> bool {
         self.drawn || self.cam.is_some()
+    }
+
+    /// Whether the picture has arrived where the view wants it, so that every photo of a kind looks alike:
+    /// the player didn't move it, and no wall keeps it away.
+    pub fn is_still(&self) -> bool {
+        let now = if self.drawn { smooth::now() } else { self.cam.map(|_| self.way.now) };
+        !self.steering
+            && !self.flipped
+            && self.detour.abs() <= ASKEW
+            && self.want.room >= ROOMY * self.want.distance
+            && now.is_some_and(|n| n.is_near(self.want))
     }
 
     /// Moves the camera, and switches it on first if it is off. An error means that the camera is
@@ -557,6 +572,10 @@ impl Studio {
         }
     }
 }
+
+/// How far a photo may be from the side, and the least part of the way to the camera that must be free.
+const ASKEW: f32 = 0.65;
+const ROOMY: f32 = 0.85;
 
 #[cfg(test)]
 mod tests {

@@ -348,6 +348,8 @@ struct Extras {
     /// When this body was first seen with clothes on, and what it had on then of these pieces.
     first: Option<u64>,
     early: Vec<u32>,
+    /// What it had on of these pieces the last time.
+    last: Vec<u32>,
     /// What each character got later. That stays theirs if they get another body.
     theirs: Vec<(Model, u32)>,
 }
@@ -355,11 +357,12 @@ struct Extras {
 impl Extras {
     /// Another body.
     fn anew(&mut self) {
-        (self.first, self.early) = Default::default();
+        (self.first, self.early, self.last) = Default::default();
     }
 
     /// Goes through the pieces of this sort that `who` has on over the kept clothes. `is_safe`: those have been
-    /// right for a while. Gives the ones the player got, and whether one of them has only just come.
+    /// right for a while. Gives the ones the player got, and whether one of them has only just come, even if it
+    /// was there before, like the strap of a gun.
     fn look(&mut self, who: Model, on: &[u32], now: u64, since: u64, is_safe: bool) -> (Vec<u32>, bool) {
         let is_new = now < (since + BARE_MS).max(*self.first.get_or_insert(now) + SETTLE_MS);
         let mut has_come = false;
@@ -374,9 +377,12 @@ impl Extras {
                 }
                 has_come |= !self.early.contains(h);
                 self.theirs.push((who, *h));
+            } else {
+                has_come |= !is_new && !self.last.contains(h);
             }
             all.push(*h);
         }
+        self.last = on.to_vec();
         (all, has_come)
     }
 
@@ -456,6 +462,10 @@ struct State {
     gave_up: bool,
     /// Something to tell the player once they can read it.
     say: Option<String>,
+    /// The face or body from somebody else doesn't stay on this body, so it goes as itself for now, and whether the
+    /// player knows about that.
+    plain: bool,
+    is_told: bool,
 }
 
 impl State {
@@ -477,6 +487,7 @@ impl State {
         self.watch = self.watch.anew(now);
         (self.hair, self.unseen, self.seen, self.changes) = Default::default();
         self.extras.anew();
+        self.plain = false;
     }
 
     /// Whether to leave the clothes alone because the player carries something. The game doesn't always take
@@ -543,18 +554,38 @@ fn differences(want: &[Item], on: &[Item]) -> (Vec<u32>, Vec<u32>) {
 }
 
 /// Whether something wanted is not on, and everything else that is on is only what the game puts on
-/// when it takes clothes off: underwear.
-fn only_lost(w: &Wardrobe, on: &[Item], want: &[Item]) -> bool {
-    let is_no_choice = |i: &Item| want.iter().any(|w| w.hash == i.hash) || w.comes_by_itself(i.hash) == Some(false);
+/// when it takes clothes off: underwear. `guised`: with somebody else's face or body, what this main character is
+/// made of is no choice either.
+fn only_lost(w: &Wardrobe, on: &[Item], want: &[Item], guised: Option<usize>) -> bool {
+    let is_own = |h: u32| guised.is_some_and(|l| w.is_body(h) && (!w.is_listed(h) || guise::is_own(l, h)));
+    let is_no_choice = |i: &Item| want.iter().any(|w| w.hash == i.hash) || w.comes_by_itself(i.hash) == Some(false) || is_own(i.hash);
     on.iter().all(is_no_choice) && want.iter().any(|w| !on.iter().any(|i| i.hash == w.hash))
 }
 
 /// What the game took off, if it did nothing else.
-fn lost_of(w: &Wardrobe, on: &[Item], want: &[Item]) -> Vec<Item> {
-    match only_lost(w, on, want) {
+fn lost_of(w: &Wardrobe, on: &[Item], want: &[Item], guised: Option<usize>) -> Vec<Item> {
+    match only_lost(w, on, want, guised) {
         true => want.iter().filter(|w| !on.iter().any(|i| i.hash == w.hash)).copied().collect(),
         false => Vec::new(),
     }
+}
+
+/// Whether one of the parts nobody can do without is wanted but not on. `lent`: what is borrowed, with its kinds.
+fn is_half(lent: &[(Item, u32)], want: &[Item], on: &[Item]) -> bool {
+    let is_there = |all: &[Item], h: u32| all.iter().any(|i| i.hash == h);
+    lent.iter().any(|(i, kind)| guise::NEEDED.contains(kind) && is_there(want, i.hash) && !is_there(on, i.hash))
+}
+
+/// Another mod that is known to put Jason's and Lucia's own head and body back: Modmee's character editor does that
+/// up to three times after every change. It puts the address of its service there for others.
+fn rival() -> Option<&'static str> {
+    viper_rt::win32::env_var("MODMEE_SERVICE").map(|_| "Modmee")
+}
+
+/// What to tell a player who got their own face and body back.
+fn undone(other: Option<&str>, name: &str) -> String {
+    let other = other.unwrap_or("something else");
+    format!("{other} keeps putting {name}'s own face and body back, so {name} looks normal for now. The look comes back after the next loading or ride")
 }
 
 /// `want` with what the player got from the game since the clothes went on (`theirs`): a hat from the wheel, a
@@ -850,7 +881,10 @@ impl Keeper {
         // Ask who the main character is while it can be told.
         let lead = people.lead(g, self.kept());
         dresser.set_lead(lead);
-        let (lent, own) = people::model_now(g).and_then(people::lead_of).map(|l| guise.parts(l)).unwrap_or_default();
+        let (mut lent, own) = people::model_now(g).and_then(people::lead_of).map(|l| guise.parts(l)).unwrap_or_default();
+        if self.0.borrow().plain {
+            lent.clear();
+        }
         dresser.set_lent(lent, own);
         // In bed the game's own clothes are on, whatever goes on over them.
         {
@@ -873,6 +907,7 @@ impl Keeper {
             }
             if core::mem::take(&mut s.away) {
                 s.watch.back();
+                s.plain = false;
                 if core::mem::take(&mut s.bare) {
                     dresser.do_with_all();
                 }
@@ -914,11 +949,13 @@ impl Keeper {
         // Somebody else's face or body goes on with the clothes, so it has to be loaded first. It stays
         // on whether the clothes are kept or not.
         let me = lead.filter(|_| is_lead && missing.is_none());
-        let borrows = me.is_some_and(|l| guise.is_worn(l));
+        let plain = self.0.borrow().plain;
+        let guised = me.filter(|l| !plain && guise.is_worn(*l));
+        let borrows = guised.is_some();
         if borrows && now < self.0.borrow().watch.since + SETTLE_MS {
             return;
         }
-        let fetched = me.filter(|_| borrows).map_or(Fetched::Nothing, |l| guise.fetch(g, l));
+        let fetched = guised.map_or(Fetched::Nothing, |l| guise.fetch(g, l));
         if fetched == Fetched::Loading {
             return;
         }
@@ -929,6 +966,7 @@ impl Keeper {
                 // The hair and the like of it are in the kept clothes, as they are by now.
                 Fetched::Ready => Some(guise.over(me, base.as_deref().filter(|_| keeps).unwrap_or(&on), keeps && base.is_some())),
                 _ if borrows => None,
+                _ if plain => Some(guise.own(me, base.as_deref().filter(|_| keeps).unwrap_or(&on))),
                 _ => guise.mended(me, base.as_deref().filter(|_| keeps).unwrap_or(&on)),
             };
             if changed.is_some() {
@@ -946,8 +984,10 @@ impl Keeper {
             let others = on.iter().map(|i| i.hash).filter(|h| w.comes_by_itself(*h) == Some(true) && !is_kept(*h));
             let (hair, worn): (Vec<u32>, Vec<u32>) = others.partition(|h| w.is_body(*h));
             let (mut theirs, has_come) = s.extras.look(model, &worn, now, since, is_safe);
-            // The game can lose hair and put its own on.
-            theirs.extend(hair.into_iter().filter(|_| is_safe));
+            // The game can lose hair and put its own on. A head or half of a body is nobody's haircut: another mod
+            // may have put those back, and the skin with them.
+            let is_own = |h: u32| guised.is_some_and(|l| guise::is_own(l, h));
+            theirs.extend(hair.into_iter().filter(|h| is_safe && w.is_listed(*h) && !is_own(*h)));
             want = want.map(|want| after_play(w, &on, want, &theirs));
             has_come
         };
@@ -955,7 +995,7 @@ impl Keeper {
         // The game sometimes takes a piece off later on, like one of two chains, or everything after a
         // ride. If all it did was take things off, they go back on.
         if right == Some(false) {
-            let is_lost = want.as_ref().is_some_and(|want| only_lost(w, &on, want));
+            let is_lost = want.as_ref().is_some_and(|want| only_lost(w, &on, want, guised));
             let mut s = self.0.borrow_mut();
             let change = differences(want.as_deref().unwrap_or_default(), &on);
             if s.changes != change {
@@ -990,7 +1030,7 @@ impl Keeper {
                     self.0.borrow_mut().watch.not_yet();
                     return;
                 }
-                let gone = lost_of(w, &on, &want).len();
+                let gone = lost_of(w, &on, &want, guised).len();
                 viper::log!("putting the kept clothes on; {gone} of {} pieces are gone", want.len());
                 if fetched == Fetched::Ready {
                     FACE.run(g, || true);
@@ -1005,8 +1045,21 @@ impl Keeper {
                 }
             }
             Step::GiveUp => {
+                // Nobody is somebody else by half: with one of these parts gone, all that is borrowed comes off.
+                let parts = guised.map(|l| guise.parts(l).0).unwrap_or_default();
+                if let Some(lead) = guised.filter(|_| is_half(&parts, want.as_deref().unwrap_or_default(), &on)) {
+                    let other = rival();
+                    viper::log!("what {} has from others didn't stay on {TRIES} times ({}); they are themselves for now", NAMES[lead], other.unwrap_or("no known mod"));
+                    let mut s = self.0.borrow_mut();
+                    s.plain = true;
+                    s.watch.again();
+                    if !core::mem::replace(&mut s.is_told, true) {
+                        dress::tell(g, &undone(other, NAMES[lead]));
+                    }
+                    return;
+                }
                 // A piece that never stays on must not be the end for all the others.
-                let gone = want.as_deref().map(|want| lost_of(w, &on, want)).unwrap_or_default();
+                let gone = want.as_deref().map(|want| lost_of(w, &on, want, guised)).unwrap_or_default();
                 if !gone.is_empty() {
                     let list = gone.iter().map(|i| format!("{:08X}", i.hash)).collect::<Vec<_>>().join(" ");
                     viper::log!("{list} didn't stay on {TRIES} times; looking after the rest");
@@ -1101,6 +1154,7 @@ impl Keeper {
         let before = s.looks.iter().find(|l| l.0 == model).map_or_else(|| previous.to_vec(), |l| l.1.clone());
         s.looks.retain(|l| l.0 != model);
         s.extras.forget(model);
+        s.plain = false;
         match items {
             Some(items) => {
                 recall(&mut s.recent, &before, &items, |h| w.is_listed(h));
@@ -1151,6 +1205,8 @@ pub const BODY: Trial = Trial("trying.body");
 pub const FACE: Trial = Trial("trying.face");
 /// The lips that open while grills are picked.
 pub const MOUTH: Trial = Trial("trying.mouth");
+/// The photos beside the names.
+pub const PICTURES: Trial = Trial("trying.pictures");
 /// After this long the part has shown that it works.
 const TRIAL_MS: u64 = 5_000;
 
@@ -1348,11 +1404,12 @@ mod tests {
         let head = item(2, 0);
         let want = [head, top, pants, cap];
         // Everything gone but the game's underwear.
-        assert!(only_lost(w, &[head, bra, briefs], &want));
-        assert_eq!(lost_of(w, &[head, bra, briefs], &want).len(), 3);
+        assert!(only_lost(w, &[head, bra, briefs], &want, None));
+        assert_eq!(lost_of(w, &[head, bra, briefs], &want, None).len(), 3);
         // Other clothes are a choice.
         let shirt = item(w.pieces[..w.totals.listed].iter().rfind(|p| p.slot() == Some(Slot::Tee)).unwrap().hash, 0);
-        assert!(!only_lost(w, &[head, shirt, pants, cap], &want));
+        assert!(!only_lost(w, &[head, shirt, pants, cap], &want, None));
+        assert!(!only_lost(w, &[head, shirt, pants, cap], &want, Some(0)));
         // A hat and glasses from the wheel: nothing to put right, also if the clothes go missing then.
         let on = [head, top, pants, other, glasses];
         let wheel = [other.hash, glasses.hash];
@@ -1360,10 +1417,58 @@ mod tests {
         assert!(fast::same(&now, &on), "the other cap took the place of the kept one");
         let bare = [head, bra, briefs, other, glasses];
         let now = after_play(w, &bare, want.to_vec(), &wheel);
-        assert!(fast::same(&now, &on) && only_lost(w, &bare, &now));
+        assert!(fast::same(&now, &on) && only_lost(w, &bare, &now, None));
         // Without them, or if the game put them on by itself, the kept cap is wanted.
         assert!(fast::same(&after_play(w, &[head, top, pants], want.to_vec(), &wheel), &want));
         assert!(fast::same(&after_play(w, &on, want.to_vec(), &[]), &want));
+    }
+
+    /// Kodak Black's face and body on Jason, as they were on December 30, and what Modmee's editor put back.
+    #[test]
+    fn a_look_another_mod_takes_off_is_put_on_again() {
+        let w = from_index();
+        let all = |hashes: &[u32]| hashes.iter().map(|h| item(*h, 0)).collect::<Vec<_>>();
+        let listed = |n: usize| w.pieces[..w.totals.listed].iter().filter(|p| p.slot() == Some(crate::shelves::Slot::Tee)).nth(n).unwrap().hash;
+        let tones = [0x55A0_8B23, 0x025F_155A, 0xBDBF_EF4D, 0x5D08_BCE5, 0x8595_C4C1];
+        let kodak = [0x443D_B09C, 0x8473_D44F, 0x8669_B4B1, 0xB54C_5B99, 0xC867_9107];
+        let jason = [0x1FFA_54DC, 0x9035_5D25, 0xBF43_D9DD, 0x9BB2_92B4, 0xB9BA_B173, 0x2578_9079];
+        let shirt = listed(0);
+        let want = all(&[&kodak[..], &tones[..], &[shirt]].concat());
+        let own = all(&[&jason[..], &tones[..]].concat());
+        // Jason's own parts are nobody's choice, with the shirt gone or still on.
+        assert!(only_lost(w, &own, &want, Some(0)));
+        assert_eq!(lost_of(w, &own, &want, Some(0)).len(), 6);
+        let dressed = [&own[..], &all(&[shirt])].concat();
+        assert_eq!(lost_of(w, &dressed, &want, Some(0)), all(&kodak));
+        // They are if he borrows nothing, as far as the wardrobe has them, and Lucia's never are his.
+        assert!(!only_lost(w, &[&dressed[..], &all(&[listed(1)])].concat(), &want, Some(0)), "another shirt is a choice");
+        // By half is nobody: it is told while one of the parts nobody goes without is gone.
+        let kinds = [guise::NEEDED[0], guise::NEEDED[1], guise::NEEDED[4]];
+        let lent: Vec<(Item, u32)> = all(&kodak[..3]).into_iter().zip(kinds).collect();
+        assert!(is_half(&lent, &want, &dressed));
+        assert!(!is_half(&lent, &want, &want), "all of it is on");
+        assert!(!is_half(&lent, &own, &own), "none of it is wanted");
+        assert!(!is_half(&[(item(kodak[0], 0), SKIN_TONE)], &want, &dressed), "a tone is no part");
+        assert_eq!(
+            undone(Some("Modmee"), "Jason"),
+            "Modmee keeps putting Jason's own face and body back, so Jason looks normal for now. The look comes back after the next loading or ride"
+        );
+        assert!(undone(None, "Lucia").starts_with("something else keeps putting Lucia's own"));
+    }
+
+    #[test]
+    fn a_gun_on_the_shoulder_costs_no_chains() {
+        const STRAP: u32 = 1;
+        let jason = Model::from_hash(1);
+        let mut e = Extras::default();
+        assert_eq!(e.look(jason, &[], 3_500, 1_000, false), (vec![], false));
+        // Every time the gun comes to the shoulder, the chains the strap took off are put on at once.
+        for round in 0..3 {
+            let t = 20_000 + round * 10_000;
+            assert_eq!(e.look(jason, &[STRAP], t, 1_000, true), (vec![STRAP], true), "round {round}");
+            assert_eq!(e.look(jason, &[STRAP], t + 500, 1_000, true), (vec![STRAP], false), "round {round}");
+            assert_eq!(e.look(jason, &[], t + 5_000, 1_000, true), (vec![], false), "round {round}");
+        }
     }
 
     #[test]

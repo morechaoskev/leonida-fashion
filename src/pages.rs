@@ -159,6 +159,12 @@ pub enum Act {
     Yourself,
     NextOutfit,
     Turn(Switch),
+    /// How the menu looks, how big it is, how clear its glass is, how it sounds and what it calls the buttons.
+    Look,
+    Size,
+    Glass,
+    Sounds,
+    Buttons,
     Layering,
     ClothesOf,
     KeepClothes,
@@ -178,6 +184,10 @@ pub enum Act {
     Forget,
     Grab,
     Retry,
+    /// Takes a photo of everything on the page that has none.
+    Shoot,
+    /// Deletes all photos, so that new ones are taken.
+    DropPictures,
     /// The next ready-made body.
     BodyType,
     /// Puts a slider back in the middle, or all of them.
@@ -257,7 +267,7 @@ impl Entry {
             Kind::Switch(on) => Row::toggle(self.label.clone(), on),
             Kind::Action | Kind::Choice | Kind::Slider | Kind::Message => Row::action(self.label.clone()),
         };
-        row.detail(self.detail.clone()).description(self.about.clone()).marked(self.mark != Mark::None)
+        row.detail(self.detail.clone()).description(self.about.clone()).marked(matches!(self.mark, Mark::On | Mark::Loading))
     }
 }
 
@@ -300,6 +310,8 @@ pub struct Now {
     pub adds: bool,
     /// The mod's own screen isn't there, so VIper draws the menu.
     pub plain: bool,
+    /// The names have photos beside them.
+    pub photos: bool,
     /// The pieces had on lately, the newest first.
     pub recent: Vec<u32>,
     /// The saved outfits of this character.
@@ -348,7 +360,7 @@ impl Now {
 
 const fn word(mark: Mark) -> &'static str {
     match mark {
-        Mark::None => "",
+        Mark::None | Mark::Number(_) => "",
         Mark::On => "on",
         Mark::Loading => "loading",
     }
@@ -368,17 +380,17 @@ pub fn target(w: &Wardrobe, now: &Now, screen: Screen) -> Screen {
     }
 }
 
-/// What the empty search field of a page says; `None` if the page has no search.
+/// What the empty search field of a page says; `None` if nothing can be typed there.
 pub fn hint(screen: &Screen) -> Option<&'static str> {
     match screen {
-        Screen::Tab(Tab::Wardrobe | Tab::Body) => Some("Type to search everything"),
-        Screen::Tab(Tab::Brands) => Some("Type a brand, like Eris or Nike"),
-        Screen::Tab(Tab::Characters) => Some("Type a name to search everyone"),
-        Screen::Place(_) | Screen::List(..) | Screen::Brand(_) => Some("Type a color, a style or a hash"),
-        Screen::Outfits => Some("Type a name or a hash"),
-        Screen::People(_) => Some("Type a name to search"),
-        Screen::Ink(_) => Some("Type a name, like Dwnply"),
-        Screen::Rename(_) => Some("Type a name for this outfit"),
+        Screen::Tab(Tab::Wardrobe | Tab::Body) => Some("Search everything"),
+        Screen::Tab(Tab::Brands) => Some("Search a brand, like Eris or Nike"),
+        Screen::Tab(Tab::Characters) => Some("Search everyone by name"),
+        Screen::Place(_) | Screen::List(..) | Screen::Brand(_) => Some("Search a color, a style or a hash"),
+        Screen::Outfits => Some("Search a name or a hash"),
+        Screen::People(_) => Some("Search a name"),
+        Screen::Ink(_) => Some("Search a name, like Dwnply"),
+        Screen::Rename(_) => Some("A name for this outfit"),
         Screen::Tab(Tab::Settings) | Screen::MenuKey | Screen::Styles(_) | Screen::Worn | Screen::Recent | Screen::Saved | Screen::SavedOne(_) | Screen::SkinTones | Screen::Shape(_) | Screen::InkOf(_) | Screen::Person(_) | Screen::Failed(_) => None,
     }
 }
@@ -454,7 +466,8 @@ fn view_of(w: &Wardrobe, spot: Spot) -> View {
 fn wardrobe(w: &Wardrobe, now: &Now) -> Vec<Entry> {
     let on = w.worn_at(w.all(), &now.worn.items).len();
     let mut out = vec![Entry::page(icon::WORN, "Wearing now", Screen::Worn)
-        .detail(count(on))
+        .detail(if now.plain { count(on) } else { String::new() })
+        .mark(if on > 0 { Mark::Number(on as u32) } else { Mark::None })
         .about("Everything you have on, with hair, tattoos and jewelry. Enter takes a piece off.")];
     out.push(Entry::page(icon::OUTFIT, "My outfits", Screen::Saved).detail(count(now.saved.len())).about("Save what you wear, look at your outfits and put them on again."));
     if !now.recent.is_empty() {
@@ -705,6 +718,13 @@ fn take_off(w: &Wardrobe, now: &Now, spot: Spot, brand: Option<u8>) -> Option<En
     Some(Entry::action(icon::OFF, "Take off what I wear here", act).about(contents(&names)).view(view))
 }
 
+/// The row that takes the photos of a whole list.
+fn shoot(now: &Now, view: View) -> Option<Entry> {
+    let row = Entry::action(Icon::Art("camera", 5), "Take pictures of these", Act::Shoot)
+        .about("Goes through this list and takes a picture of everything that has none yet. Any key stops it.");
+    now.photos.then(|| row.view(view))
+}
+
 fn list(w: &Wardrobe, now: &Now, spot: Spot, filter: Filter, words: &[String], everywhere: bool) -> Vec<Entry> {
     let limit = now.limit();
     let (found, all) = w.list(spot, words, filter, MOST_ROWS, limit);
@@ -719,6 +739,9 @@ fn list(w: &Wardrobe, now: &Now, spot: Spot, filter: Filter, words: &[String], e
         );
     }
     out.extend(found.iter().map(|&i| piece(w, now, i, everywhere)));
+    if words.is_empty() && !found.is_empty() {
+        out.extend(shoot(now, view_of(w, spot)));
+    }
     if all > found.len() {
         out.push(
             Entry::message(icon::INFO, format!("{} more", count(all - found.len())))
@@ -907,6 +930,9 @@ fn outfits(w: &Wardrobe, now: &Now, words: &[String]) -> Vec<Entry> {
                 .about(clip(text.trim_end(), TEXT_MAX))
         })
         .collect();
+    if words.is_empty() && !out.is_empty() {
+        out.extend(shoot(now, WHOLE));
+    }
     if more > 0 {
         out.push(Entry::message(icon::INFO, format!("{} more", count(more))).about("Type a name or a hash to find them."));
     }
@@ -1214,6 +1240,39 @@ fn settings(now: &Now) -> Vec<Entry> {
             "Try on while scrolling",
             "Shows the highlighted piece on your character right away. Nothing is changed until you press Enter.",
         ),
+        choice(
+            Icon::Art("palette", 0),
+            "Menu look",
+            s.theme.name(),
+            "Color is pink, violet and blue. Clear glass has no colors at all, and more of the game shows through.",
+            Act::Look,
+        ),
+        choice(Icon::Art("stack", 3), "Menu size", s.size.name(), "Large is as high as the screen. Medium and small show more of the game.", Act::Size),
+        Entry::new(Kind::Slider, Icon::Art("shades", 2), "Liquid Glass", Act::Glass)
+            .detail(format!("{}", s.glass))
+            .about("Left makes the glass clearer, right darker and easier to read. Enter puts it back in the middle."),
+        switch(
+            Icon::Art("sparkles", 2),
+            Switch::MovingLight,
+            "Moving background",
+            "Big soft lights move slowly behind the glass of this menu.",
+        ),
+        choice(Icon::Art("speaker", 0), "Menu sounds", s.sounds.name(), "Short taps of real wood, glass and stone while you move through this menu.", Act::Sounds),
+        choice(
+            Icon::Art("controller", 6),
+            "Buttons shown",
+            s.buttons.name(),
+            "Automatic shows the buttons of whatever you use: the keyboard, an Xbox controller or one for PlayStation.",
+            Act::Buttons,
+        ),
+        switch(
+            Icon::Art("camera", 5),
+            Switch::Pictures,
+            "Pictures on the icons",
+            "Shows each piece on your character instead of its icon. The mod takes the pictures by itself while you scroll.",
+        ),
+        Entry::action(Icon::Art("camera", 8), "Take all pictures again", Act::DropPictures)
+            .about("Deletes the pictures there are. New ones come while you scroll, or for a whole list with the last icon of it."),
         choice(Icon::Art("stack", 0), "Layering", s.layering.name(), layering, Act::Layering),
         choice(
             Icon::Art("people", 4),
@@ -1261,7 +1320,6 @@ fn settings(now: &Now) -> Vec<Entry> {
             "Show teeth while picking grills",
             "Your character opens the lips over closed teeth, like for a picture, so that you can see the grills.",
         ),
-        switch(Icon::Art("speaker", 0), Switch::Sounds, "Menu sounds", "Soft ticks and chimes while you move through this menu."),
         key.detail(clip(&now.key, DETAIL_MAX)),
         Entry::action(icon::REPAIR, "Repair my look now", Act::Repair)
             .about("Loads all your clothes again and puts them on, for when something is missing or looks wrong."),
@@ -1461,7 +1519,7 @@ mod tests {
         for text in ["nike", "eris"] {
             let found = entries(w, &man(), &Screen::Tab(Tab::Brands), text);
             assert_eq!(found[0].act, Act::Open(Screen::Brand(0)));
-            assert!(found.len() > 50 && found[1..50].iter().all(|e| e.icon == Icon::Brand(0)), "{text}");
+            assert!(found.len() > 50 && found[1..50].iter().all(|e| matches!(e.icon, Icon::Brand(0) | Icon::Piece(.., Some(0)))), "{text}");
         }
         let found = entries(w, &man(), &Screen::Brand(0), "socks");
         assert!(!found.is_empty() && found.iter().all(|e| e.piece().is_some_and(|i| w.pieces[i as usize].brand == Some(0))));

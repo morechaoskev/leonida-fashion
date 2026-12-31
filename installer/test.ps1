@@ -39,7 +39,7 @@ function T($name, [scriptblock]$make, [string]$more, [string[]]$want, [string[]]
 }
 $a = 'LeonidaFashion.asi'
 $mods = 'xx LARP_NO_MODS xx'
-$head = "---- 2026-12-29 10:00:00  LeonidaFashion 0.9.0`r`n[   0.1] loaded from C:\x\$a`r`n[   0.1] by C:\x\vodka.exe`r`n"
+$head = "---- 2026-12-29 10:00:00  LeonidaFashion 0.9.6`r`n[   0.1] loaded from C:\x\$a`r`n[   0.1] by C:\x\vodka.exe`r`n"
 function LogLine([string]$text) { $d = "$script:t\local\LeonidaFashion\mods"; [void][IO.Directory]::CreateDirectory($d); [IO.File]::AppendAllText("$d\viper-wardrobe-fashion-loader.log", $text) }
 function Fake([string]$path, [int]$seconds) { $p = "$script:t\$path"; [void][IO.Directory]::CreateDirectory((Split-Path $p)); Copy-Item "$env:SystemRoot\System32\PING.EXE" $p -Force; $script:game = Start-Process $p -ArgumentList '-n', "$seconds", '127.0.0.1' -WindowStyle Hidden -PassThru }
 

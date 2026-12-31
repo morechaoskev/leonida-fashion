@@ -50,6 +50,7 @@ mod pages;
 mod palettes;
 mod panel;
 mod people;
+mod photos;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod place;
 mod rules;
@@ -57,6 +58,7 @@ mod search;
 mod sets;
 mod settings;
 mod shelves;
+mod shot;
 mod smooth;
 mod sounds;
 #[cfg(feature = "watch")]
@@ -87,6 +89,7 @@ use layers::Mode;
 use mouth::Mouth;
 use panel::Panel;
 use people::People;
+use photos::Photos;
 use settings::Settings;
 use wardrobe::Wardrobe;
 
@@ -204,6 +207,7 @@ fn register(m: &mut Mod) {
     m.on_unload(move |g| {
         app.studio().stop_now(g);
         app.mouth().release(g);
+        app.photos().release(g);
         smooth::remove();
         bones::remove();
         palettes::remove();
@@ -231,6 +235,7 @@ struct Shared {
     guise: Guise,
     body: Body,
     mouth: Mouth,
+    photos: Photos,
     closet: Closet,
     settings: Cell<Settings>,
     /// The player edited the settings outside the menu.
@@ -308,6 +313,13 @@ impl App {
             }
             dress::tell(g, "the game closed when your character showed the grills, so that is off now. You can turn it on again in the settings");
         }
+        if keeper::PICTURES.has_failed(g) {
+            settings.pictures = false;
+            if let Err(e) = settings.save(g) {
+                viper::log!("can't save the settings: {e}");
+            }
+            dress::tell(g, "the game closed at the first picture for the names, so they are off now. You can turn them on again in the settings");
+        }
         self.apply(settings);
         viper::log!("layering: {}, several of one kind: {}", settings.layering.name(), self.0.dresser.is_adding());
         let me = self.clone();
@@ -343,6 +355,8 @@ impl App {
             palettes::report();
             s.people.tick(g);
             s.keeper.tick(g, &s.settings.get(), &me.wardrobe(), &s.people, &s.dresser, &s.guise);
+            s.photos.look(g);
+            s.photos.tidy(g);
             Ok(Flow::Continue)
         });
         self.start_reading(g, key);
@@ -414,6 +428,10 @@ impl App {
 
     pub fn mouth(&self) -> &Mouth {
         &self.0.mouth
+    }
+
+    pub fn photos(&self) -> &Photos {
+        &self.0.photos
     }
 
     pub fn panel(&self) -> RefMut<'_, Panel> {

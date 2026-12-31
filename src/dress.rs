@@ -7,8 +7,7 @@
 //! looked after until the character wears it.
 //!
 //! The game leaves some of an outfit out when it puts it together, like the first of two necklaces.
-//! What keeps it from having all of it on is lifted until the clothes are on, or until they are off
-//! again if they are of different kinds ([`crate::rules`]).
+//! What keeps it from having all of it on is lifted for as long as somebody wears them ([`crate::rules`]).
 //!
 //! The steps and their timing are from KucaMeow's Appearance Menu (GPL-3.0-or-later,
 //! https://github.com/viper-mods/mod-appearance-menu).
@@ -27,6 +26,7 @@ use crate::bed;
 use crate::bones;
 use crate::catalog;
 use crate::fast::{self, Ready};
+use crate::guise;
 use crate::keeper::{self, Outfits};
 use crate::layers::Mode;
 use crate::names::capital;
@@ -416,7 +416,7 @@ fn is_crowded(p: &Ped<'_>) -> bool {
 }
 
 /// The clothes the character would look bare without, if the game didn't draw them.
-fn must_show(w: &Wardrobe, hash: u32) -> bool {
+pub fn must_show(w: &Wardrobe, hash: u32) -> bool {
     if is_default_underwear(hash) {
         return false;
     }
@@ -589,11 +589,13 @@ impl Dresser {
         (items.iter().filter(is_out).map(|i| i.hash).collect(), s.covered(&all).iter().map(|i| i.hash).collect())
     }
 
-    /// Whether the player carries something: loot on the back, or anything in their hands.
+    /// Whether the player carries something: loot on the back, or anything in their hands but a gun. One on the
+    /// shoulder hangs on a strap that is a piece of clothing.
     pub fn carries(&self, g: &Game<'_>) -> bool {
         let Ok(me) = g.player() else { return false };
-        let has_bag = !fast::having(&me, |h| self.0.borrow().wardrobe.is_carried(h)).is_empty();
-        has_bag || me.entity().handle().is_ok_and(|who| fast::carries(g, who))
+        let has = |is: &dyn Fn(&Wardrobe, u32) -> bool| !fast::having(&me, |h| is(&self.0.borrow().wardrobe, h)).is_empty();
+        let has_gun = || me.is_armed().unwrap_or(false) || has(&Wardrobe::is_gun_strap);
+        has(&Wardrobe::is_carried) || me.entity().handle().is_ok_and(|who| fast::carries(g, who)) && !has_gun()
     }
 
     /// Whether the game refused to put the kept clothes on since the last call.
@@ -823,6 +825,12 @@ impl Dresser {
         }
     }
 
+    /// Whether the character shows what they are meant to: nothing is on its way, on or off.
+    pub fn is_settled(&self) -> bool {
+        let s = self.0.borrow();
+        s.busy.is_none() && s.trial.as_ref().is_none_or(|t| !t.over && t.phase == Phase::On)
+    }
+
     /// What is being tried on, and how far that is.
     pub fn trial(&self) -> Option<(Pick, Phase)> {
         let s = self.0.borrow();
@@ -956,8 +964,8 @@ impl Dresser {
 
     // --- Sending ----------------------------------------------------------------------------------
 
-    /// Has the game keep all of these clothes on together, whatever its rules say, until they are on;
-    /// with two of different kinds, for as long as they are. Has to come before it starts to put them together.
+    /// Has the game keep all of these clothes on together, whatever its rules say, for as long as they are on.
+    /// Has to come before it starts to put them together.
     fn lift(&self, s: &mut State, g: &Game<'_>, items: &[Item]) {
         if !s.adds {
             return;
@@ -1093,9 +1101,16 @@ impl Dresser {
             if is_early || now < x.at + STREAM_MS && is_crowded(&p) {
                 return true;
             }
-            if x.tries > 0 && !core::mem::replace(&mut x.was_bare, true) {
+            // Their own head or body is back in place of somebody else's: that was another mod, which stops after a
+            // few times. Going without would leave a mix of two people.
+            let is_undone = is_borrowed(&lost, &s.lent) && !fast::having(&p, |h| s.own.iter().any(|o| o.0.hash == h)).is_empty();
+            if x.tries > 0 && (!core::mem::replace(&mut x.was_bare, true) || is_undone) {
                 fast::log_difference(&on, &want);
                 return x.again(now);
+            }
+            if is_undone {
+                // The keeper goes on from here.
+                return false;
             }
             self.go_without(s, g, &p, lost);
             return true;
@@ -1679,6 +1694,11 @@ fn only_parts(on: &[Item], want: &[Item], is_choice: impl Fn(u32) -> bool) -> Op
     is_fine.then_some(lost)
 }
 
+/// Whether one of the parts nobody can do without is among `parts`, and from somebody else. `lent` has the kinds.
+fn is_borrowed(parts: &[Item], lent: &[(Item, u32)]) -> bool {
+    lent.iter().any(|l| guise::NEEDED.contains(&l.1) && parts.iter().any(|i| i.hash == l.0.hash))
+}
+
 /// `items` with all that is borrowed among them, each part in place of others of its kind, and with one of `own`
 /// where nothing of its kind is left. What this body does without (`lacks`) stays out. `kinds_of` tells the kinds
 /// of pieces, as far as the game has them.
@@ -2161,6 +2181,15 @@ mod tests {
         assert_eq!(hashes(with_body(vec![i(1), i(2), i(25)], &[], &own, &[], kinds)), [1, 2, 25, 3]);
         // It isn't known what this is.
         assert_eq!(hashes(with_body(vec![i(25)], &[], &own, &[], |all| all.iter().map(|_| None).collect())), [25]);
+    }
+
+    #[test]
+    fn a_lost_part_of_somebody_else_is_told_from_one_of_the_own() {
+        let i = |hash| Item { hash, variant: 1 };
+        let lent = [(i(1), guise::NEEDED[0]), (i(2), 0)];
+        assert!(is_borrowed(&[i(9), i(1)], &lent));
+        assert!(!is_borrowed(&[i(9), i(2)], &lent), "one can do without it");
+        assert!(!is_borrowed(&[i(9)], &lent) && !is_borrowed(&[i(1)], &[]));
     }
 
     #[test]

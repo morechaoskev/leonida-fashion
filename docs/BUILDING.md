@@ -18,7 +18,7 @@ VIper instead: `target/x86_64-pc-windows-msvc/release/viper_wardrobe_fashion.dll
 | `src/kinds.rs`, `src/shelves.rs` | which category each kind of piece belongs to |
 | `src/designs.rs`, `src/designs.txt`, `src/made_by.txt` | the types (high tops, low tops), the names and colors of Jason's and Lucia's clothes, and the brands of some that have no name |
 | `src/models.rs`, `src/models.txt` | the body and the shape each 3D model is made for |
-| `src/brands.rs`, `src/icons.rs` | the brands, and which picture a row has |
+| `src/brands.rs`, `src/icons.rs` | the brands, and which icon a piece has |
 | `src/names.rs`, `src/words.rs`, `src/cuts.rs`, `src/cuts.txt` | names all other pieces from their color, material and style, and from the file names of their models |
 | `src/owners.rs` | who the story characters and celebrities are |
 | `src/known.rs`, `src/known.bin`, `src/more.bin` | what a survey of the game found: pieces only the test models have, and pieces of NPCs that VIper's list doesn't have |
@@ -40,6 +40,8 @@ VIper instead: `target/x86_64-pc-windows-msvc/release/viper_wardrobe_fashion.dll
 | `src/smooth.rs` | moves the camera on every frame the game draws |
 | `src/standalone.rs` | starts the mod without VIper; only in `LeonidaFashion.asi` |
 | `src/menu.rs`, `src/pages.rs`, `src/panel.rs` | the menu, its pages, and the mod's own screen |
+| `src/sounds.rs`, `src/sounds.pcm` | the sounds of the menu |
+| `src/photos.rs`, `src/shot.rs` | the pictures on the icons, and how one is taken |
 | `src/dump.rs` | the hash files |
 | `installer/` | what is in the zip beside the mod. `installer/pack.sh` makes the zip, `installer/test.ps1` tries the installer on made-up launchers |
 | `ui/` | the source of that screen, `src/wardrobe.gfx`: Haxe, fonts and icons |

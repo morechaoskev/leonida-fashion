@@ -4,7 +4,7 @@
 
 A wardrobe menu for GTA VI on PC by **morechaoskev**, called Wardrobe Fashion up to version 0.5.1. Press
 **F3** to try on clothes, hair, tattoos, jewelry and hats, save whole outfits, change the shape of your body,
-browse by brand, or turn into anyone in the game. It needs no other mod.
+browse by brand, or turn into anyone in the game. It works with keyboard and controller and needs no other mod.
 
 **[Download the latest version](https://github.com/morechaoskev/leonida-fashion/releases/latest)** ·
 [Mod page](https://gta6-mods.fr/en/wardrobe-fashion/) · [Full guide](docs/GUIDE.md) ·
@@ -16,7 +16,10 @@ browse by brand, or turn into anyone in the game. It needs no other mod.
 | ![Tattoos of anyone](docs/images/4-tattoos.jpg) | ![Body shape](docs/images/5-body-shape.jpg) |
 | ![Your look stays](docs/images/6-your-look-stays.jpg) | ![Layers](docs/images/7-caps-and-chains.jpg) |
 | ![Anyone's look](docs/images/8-anyones-look.jpg) | ![Settings](docs/images/9-settings.jpg) |
+| ![With a controller](docs/images/10-controller.jpg) | |
 
+- **A menu made of glass.** Big icons, in color or clear, in three sizes and with sounds.
+- **Keyboard and controller.** The menu shows the buttons of what you use.
 - **Outfits.** Save all you have on and put it on again with one press.
 - **Your look stays.** Clothes, hair, beards and chains come back after loading, rides, missions and cutscenes, and
   your clothes stay on when you take somebody's look.
@@ -84,11 +87,12 @@ ViceHook's, VISE doesn't start and nothing in `plugins` loads. This mod doesn't 
 | | Keyboard | Controller |
 |---|---|---|
 | Open or close | F3 | Hold View + D-pad down |
-| Move | Up and Down | D-pad or left stick |
-| Another color, or a slider | Left and Right | D-pad left and right |
+| Move | Arrows | D-pad or left stick |
+| Another tab | Ctrl+Left and Right | LB and RB |
+| Another color | Shift+Left and Right | LT and RT |
 | Put on, take off, open | Enter | A / Cross |
 | Back | Backspace or Esc | B / Circle |
-| Search | Just type | |
+| Search | `/` or just type | Y / Triangle |
 
 All controls are in the [guide](docs/GUIDE.md#the-menu).
 
@@ -151,8 +155,10 @@ The menu's symbols are from [Phosphor Icons](https://github.com/phosphor-icons/c
 Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) (both MIT), and a few are drawn here. Its
 font is [Inter](https://github.com/rsms/inter). The brands are written in about 70 fonts from
 [Google Fonts](https://github.com/google/fonts). All fonts are under the SIL Open Font License. The licenses
-and the list of the fonts are in [`ui/licenses/`](ui/licenses/). The logo and the sounds are made for this mod (`ui/make_logo.py`,
-`ui/make_sounds.py`).
+and the list of the fonts are in [`ui/licenses/`](ui/licenses/). The logo is made for this mod (`ui/make_glass.py`, from
+[Nunito](https://github.com/googlefonts/nunito), SIL Open Font License). The sounds are cut (`ui/make_sounds.py`) from
+recordings of real instruments by the
+[University of Iowa Electronic Music Studios](https://theremin.music.uiowa.edu/MIS.html), which are free to use.
 
 How the game keeps what a character owns was learned from
 [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT).

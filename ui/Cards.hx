@@ -1,57 +1,64 @@
 import flash.display.Graphics;
 import flash.display.Shape;
 import flash.display.Sprite;
-import flash.text.TextField;
 import flash.text.TextFormatAlign;
 import Art;
+import Flow;
 import Photos;
+import Txt;
 
 /** The highlighted piece, at the lower right. */
 class Card extends Sprite {
-	static inline var W = 540.0;
-	static inline var H = 254.0;
+	static inline var W = 500.0;
+	static inline var H = 218.0;
 	static inline var IN = 24.0;
 	/** Where the names start, right of the picture. */
 	static inline var AT = 118.0;
+	/** The upper side of the picture. */
+	static inline var TOP = 48.0;
 	static inline var MOST_DOTS = 17;
 
 	static var MODES = ["", "PREVIEW", "WEARING", "LOADING", "NOT FOR THIS BODY"];
-	/** The families of colors, a letter each; see `TINTS` in designs.rs. */
-	static inline var TINTS = "kwgnroyebupdsc";
-	static var COLORS = [0x23212B, 0xF6F3EA, 0x8F93A3, 0x9A6B45, 0xE23B45, 0xFF8A2B, 0xFFD23F, 0x3FB56B, 0x3D7BF0, 0x9354E8, 0xFF7FC2, 0xE0B04A, 0xCBD3E2, 0x6F7C47];
 
+	var flow:Flow;
 	var chip:Shape;
-	var state:TextField;
-	var path:TextField;
+	var state:Word;
+	var path:Word;
 	var tile:Stamp;
 	var photo:Photo;
-	var logo:TextField;
-	var title_:TextField;
-	var small:TextField;
-	var style:TextField;
-	var count:TextField;
+	var logo:Word;
+	var title_:Word;
+	var small:Word;
+	var style:Word;
+	var count:Word;
 	var looks:Shape;
-	var icon:TextField;
-	var verdict:TextField;
+	var icon:Word;
+	var verdict:Word;
 	var goal = 0.0;
 
 	public function new() {
 		super();
 		dock(1920);
-		y = 1040 - H;
+		y = Fit.gap + Fit.h * Fit.zoom - H * Fit.card;
+		scaleX = scaleY = Fit.card;
 		var s = new Shape();
 		addChild(s);
 		Paint.glass(s.graphics, 0, 0, W, H, 32);
+		flow = new Flow(W, H, 32, 2);
+		addChild(flow);
+		s = new Shape();
+		addChild(s);
+		Paint.gloss(s.graphics, 0, 0, W, H, 32);
 		chip = new Shape();
 		addChild(chip);
-		tile = new Stamp();
+		tile = new Stamp(true);
 		tile.x = IN;
-		tile.y = 60;
-		tile.scaleX = tile.scaleY = 76 / 36;
+		tile.y = TOP;
+		tile.scaleX = tile.scaleY = 76 / 100;
 		addChild(tile);
 		photo = new Photo(76);
 		photo.x = IN;
-		photo.y = 60;
+		photo.y = TOP;
 		addChild(photo);
 		looks = new Shape();
 		addChild(looks);
@@ -72,7 +79,7 @@ class Card extends Sprite {
 	}
 
 	public function dock(right:Float) {
-		x = right - 44 - W;
+		x = right - Fit.left - W * Fit.card;
 	}
 
 	/** See `Main.wf_card`. */
@@ -80,14 +87,14 @@ class Card extends Sprite {
 		goal = title == null || title == "" ? 0 : 1;
 		if (goal == 0) return photo.show("");
 		var f = where.split("\t"), used = IN + stateChip(mode) + 14, picture = f.length > 1 ? f[1] : "", tints = f.length > 2 ? f[2] : "";
-		Txt.fit(path, used, 20, W - IN - used, f[0], Paint.MUTED);
+		Txt.fit(path, used, 16, W - IN - used, f[0], Paint.MUTED);
 		tile.show(picture);
 		photo.show(f.length > 3 ? f[3] : "");
 		named(title, styleName, picture);
 		looks.graphics.clear();
 		if (of > 1) colors(tints, at, of);
 		count.visible = of > 1;
-		said(fit, tone, of > 1 ? 186 : 158);
+		said(fit, tone, of > 1 ? 164 : 141);
 	}
 
 	public function empty() {
@@ -96,14 +103,14 @@ class Card extends Sprite {
 
 	/** The name, under the brand's if it has one. */
 	function named(title:String, styleName:String, picture:String) {
-		var brand = picture.charAt(0) == "@", x = picture == "" ? IN : AT, w = W - IN - x;
+		var sign = picture.indexOf("@"), brand = sign >= 0, x = picture == "" ? IN : AT, w = W - IN - x;
 		logo.visible = brand;
-		if (brand) Brand.write(logo, picture, x + 1, 74, w, 0.92, Paint.TEXT);
-		var y = brand ? 89.0 : 68.0;
+		if (brand) Brand.write(logo, picture.substr(sign), x + 1, TOP + 13, w, 0.92, Paint.TEXT, false);
+		var y = brand ? TOP + 28 : TOP + 8;
 		Txt.put(title_, x - 2, y, W, title, Paint.TEXT);
 		var long = title_.textWidth > w;
 		title_.visible = !long;
-		title_.width = w + 4;
+		title_.room = w + 4;
 		small.visible = long;
 		if (long) Txt.fit(small, x - 2, y + 3, w + 4, title, Paint.TEXT);
 		Txt.fit(style, x - 1, y + 34, w, styleName, Paint.SOFT);
@@ -115,34 +122,38 @@ class Card extends Sprite {
 		g.clear();
 		state.visible = mode != 0;
 		if (mode == 0) return 0;
-		Txt.put(state, IN, 21, 240, MODES[mode], mode == 2 ? Paint.INK : (mode == 4 ? Paint.GOLD : Paint.TEXT));
+		Txt.put(state, IN, 17, 240, MODES[mode], mode == 2 ? Paint.INK : (mode == 4 ? Paint.GOLD : Paint.TEXT));
 		var w = state.textWidth + 24;
-		state.width = w;
-		if (mode == 1) Paint.dawn(g, IN, 18, w, 26, 8, 1, false);
-		if (mode == 2) Paint.blend(g, IN, 18, w, 26, 8, 0x9CFFD0, 1, 0x38D094, 1, true);
-		if (mode < 3) Paint.rim(g, IN, 18, w, 26, 8, 1, 0.7, 0.15, 0.2);
-		if (mode > 2) Paint.edge(g, IN, 18, w, 26, 8, 1.4, mode == 4 ? Paint.GOLD : Paint.SOFT, 0.8);
+		state.room = w;
+		if (mode == 1) preview(g, w);
+		if (mode == 2) Paint.blend(g, IN, 14, w, 26, 13, Paint.clear ? 0xFFFFFF : 0x9CFFD0, 1, Paint.clear ? 0xE2E3EA : 0x38D094, 1, true);
+		if (mode < 3) Paint.rim(g, IN, 14, w, 26, 13, 1, 0.7, 0.15, 0.2);
+		if (mode > 2) Paint.edge(g, IN, 14, w, 26, 13, 1.4, mode == 4 ? Paint.GOLD : Paint.SOFT, 0.8);
 		return w;
+	}
+
+	static function preview(g:Graphics, w:Float) {
+		if (Paint.clear) Paint.drop(g, IN, 14, w, 26, 13) else Paint.dawn(g, IN, 14, w, 26, 13, 1, false);
 	}
 
 	/** The colors it comes in, the current one with a ring; a bar if there are too many or none are known. */
 	function colors(tints:String, at:Int, of:Int) {
-		Txt.put(count, W - IN - 120, 153, 120, at + " of " + of, Paint.MUTED);
+		Txt.put(count, W - IN - 120, 137, 120, at + " of " + of, Paint.MUTED);
 		if (of > MOST_DOTS || tints.length != of) return progress(at, of);
-		for (i in 0...of) dot(looks.graphics, IN + 12 + i * 23, 163, TINTS.indexOf(tints.charAt(i)), i == at - 1);
+		for (i in 0...of) dot(looks.graphics, IN + 12 + i * 22, 147, Art.TINTS.indexOf(tints.charAt(i)), i == at - 1);
 	}
 
 	static function dot(g:Graphics, x:Float, y:Float, tint:Int, on:Bool) {
 		if (on) Paint.edge(g, x - 11.5, y - 11.5, 23, 23, 11.5, 2, 0xFFFFFF, 0.95);
 		if (tint < 0) return Paint.edge(g, x - 7.5, y - 7.5, 15, 15, 7.5, 1.5, Paint.MUTED, 0.9);
-		Paint.blend(g, x - 7.5, y - 7.5, 15, 15, 7.5, Paint.mix(COLORS[tint], 0xFFFFFF, 0.22), 1, COLORS[tint], 1, true);
+		Paint.blend(g, x - 7.5, y - 7.5, 15, 15, 7.5, Paint.mix(Art.COLORS[tint], 0xFFFFFF, 0.22), 1, Art.COLORS[tint], 1, true);
 		Paint.edge(g, x - 7.5, y - 7.5, 15, 15, 7.5, 1, 0xFFFFFF, 0.35);
 	}
 
 	function progress(at:Int, of:Int) {
 		var g = looks.graphics, w = W - 2 * IN - 90, part = Math.max(18, w / of);
-		Paint.box(g, IN, 160, w, 6, 3, 0xFFFFFF, 0.12);
-		Paint.dawn(g, IN + (w - part) * (at - 1) / (of - 1), 160, part, 6, 3, 1, false);
+		Paint.box(g, IN, 144, w, 6, 3, 0xFFFFFF, 0.12);
+		Paint.dawn(g, IN + (w - part) * (at - 1) / (of - 1), 144, part, 6, 3, 1, false);
 	}
 
 	/** How it goes with the rest; `tone` 1: well, 2: maybe not, else just so. */
@@ -159,6 +170,7 @@ class Card extends Sprite {
 		var d = goal - alpha;
 		alpha = Math.abs(d) < 0.04 ? goal : alpha + d * 0.3;
 		visible = alpha > 0.02;
+		if (Flow.clock % 2 == 0) flow.step();
 	}
 }
 
@@ -167,35 +179,42 @@ class View extends Sprite {
 	static inline var W = 420.0;
 	static inline var H = 124.0;
 
-	var heading:TextField;
-	var hint:TextField;
+	var flow:Flow;
+	var heading:Word;
+	var hint:Word;
 	var lamp:Shape;
 	var tick = 0;
 
 	public function new() {
 		super();
 		dock(1920);
-		y = 40;
+		y = Fit.gap;
+		scaleX = scaleY = Fit.card;
 		var s = new Shape();
 		addChild(s);
 		Paint.glass(s.graphics, 0, 0, W, H, 28);
-		var tile = new Stamp();
+		flow = new Flow(W, H, 28, 1);
+		addChild(flow);
+		s = new Shape();
+		addChild(s);
+		Paint.gloss(s.graphics, 0, 0, W, H, 28);
+		var tile = new Stamp(false);
 		tile.x = 26;
 		tile.y = 22;
 		addChild(tile);
 		tile.show("camcorder:0");
 		heading = Txt.strong(this, 18, TextFormatAlign.LEFT);
-		hint = Txt.lines(this, 14, 48);
+		hint = Txt.lines(this, 15, 44);
 		var on = Txt.strong(this, 12, TextFormatAlign.RIGHT);
-		Txt.put(on, W - 92, 30.5, 50, "LIVE", 0xFF8FA6);
+		Txt.put(on, W - 92, 30.5, 50, "LIVE", Paint.TEXT);
 		lamp = new Shape();
 		addChild(lamp);
-		Paint.dot(lamp.graphics, W - 32, 40, 5, 0xFF4D6D);
+		Paint.dot(lamp.graphics, W - 32, 40, 5, Paint.clear ? 0xFFFFFF : 0xFF4D6D);
 		visible = false;
 	}
 
 	public function dock(right:Float) {
-		x = right - 44 - W;
+		x = right - Fit.left - W * Fit.card;
 	}
 
 	public function show(what:String, how:String) {
@@ -208,5 +227,6 @@ class View extends Sprite {
 	public function step() {
 		tick = (tick + 1) % 60;
 		lamp.alpha = tick < 40 ? 1 : 0.25;
+		if (Flow.clock % 2 == 1) flow.step();
 	}
 }

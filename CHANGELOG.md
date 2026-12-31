@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.6
+
+- **A new menu made of liquid glass.** Big icons like on a phone, glass that bends the game behind its edges, and
+  lights that move slowly behind it. In the settings, **Menu look** goes from color to clear glass, **Menu size** has
+  small, medium and large, and **Liquid Glass** makes it clearer or darker.
+- **Made for controllers too.** The whole menu works with one, and the buttons at the bottom change to those of an
+  Xbox or a PlayStation controller by themselves. Y or Triangle opens the search with letters to choose from.
+- **A key for the search:** `/` works on every page that has one. Just typing still works as well.
+- **Other keys for colors and tabs.** The arrows go from icon to icon now. **Shift** with the arrows or the triggers
+  change the color, **Ctrl** with the arrows or LB and RB change the tab.
+- **New sounds,** made from recordings of real instruments. **Menu sounds** in the settings has three sets and Off.
+- **Kodak Black stays Kodak Black.** With Modmee's Character Editor installed, somebody else's face or body on
+  Jason or Lucia was gone again after a moment. The mod gave up too early; it puts the look back on now.
+- **Chains stay on with a gun on the shoulder.** The strap of the gun took them off. They go back on right away, and
+  your clothes are looked after while you carry a gun.
+- **Pictures on the icons:** the mod can show each piece on your character instead of its icon. It is off at first;
+  turn it on in the settings.
+
 ## v0.9.0
 
 - **No more flicker when you change clothes with somebody else's look on.** Some pieces took parts of the borrowed

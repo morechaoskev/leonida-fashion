@@ -16,6 +16,8 @@ pub enum Icon {
     Art(&'static str, u8),
     /// The one of a brand, by its number.
     Brand(u8),
+    /// A piece in its own color (one of `TINTS` in designs.rs), with the sign of its brand on the corner.
+    Piece(&'static str, char, Option<u8>),
 }
 
 /// How many colors the buttons have: pink, violet, blue, teal, green, orange, graphite, gold, red.
@@ -30,6 +32,8 @@ impl Icon {
             Icon::None => String::new(),
             Icon::Art(name, color) => format!("{name}:{color}"),
             Icon::Brand(n) => format!("@{n}"),
+            Icon::Piece(name, tint, None) => format!("{name}={tint}"),
+            Icon::Piece(name, tint, Some(brand)) => format!("{name}={tint}@{brand}"),
         }
     }
 }
@@ -289,6 +293,9 @@ pub mod tests {
             Icon::None => true,
             Icon::Art(name, color) => color < COLORS && include_str!("../ui/art_list.py").contains(&format!("\n    \"{name}\": ")),
             Icon::Brand(n) => usize::from(n) < BRANDS.len(),
+            Icon::Piece(name, tint, brand) => {
+                is_drawn(Icon::Art(name, 0)) && "kwgnroyebupdsc".contains(tint) && brand.is_none_or(|n| is_drawn(Icon::Brand(n)))
+            }
         }
     }
 

@@ -7,9 +7,9 @@
 //! in the way are 0. They are back as soon as it is done, so that everybody else stays dressed as
 //! the game means it.
 //!
-//! The game puts all of it together anew whenever something is added, like a hat from the wheel. So
-//! what keeps two kinds apart that somebody has on together, like a bustier and a T-shirt, stays 0
-//! for as long as they do.
+//! The game puts all of it together anew whenever something is added, like a hat from the wheel or the
+//! strap of a gun on the shoulder. So what keeps apart what somebody has on together, like a bustier and a
+//! T-shirt or two necklaces, stays 0 for as long as they do.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
@@ -109,9 +109,8 @@ impl Rules {
         self.gaps.len() - before
     }
 
-    /// Puts back what was taken out, but for what would cost somebody a piece of another kind the next time the
-    /// game puts their clothes together. `worn` has the kinds of what each of them has on. A second one of the same
-    /// kind doesn't count: without that entry, a store would put a third one on with them.
+    /// Puts back what was taken out, but for what would cost somebody a piece the next time the game puts their
+    /// clothes together. `worn` has the kinds of what each of them has on.
     pub fn keep(&mut self, worn: &[Vec<u32>]) {
         let list_of = |kind: u32| catalog::pushes(kind).map(|l| l.0);
         let is_needed = |gap: &Gap| list_of(gap.kind).is_some_and(|list| worn.iter().any(|w| parts(gap.was, w, |k| list_of(k) == Some(list))));
@@ -148,10 +147,11 @@ impl Rules {
     }
 }
 
-/// Whether the entry `was` keeps two different kinds of `worn` from being on together. It is in the list of every
-/// kind for which `has_list` holds.
+/// Whether the entry `was` keeps some of `worn` from being on together: two of that kind, or one of it and one of
+/// another kind. It is in the list of every kind for which `has_list` holds.
 fn parts(was: u32, worn: &[u32], has_list: impl Fn(u32) -> bool) -> bool {
-    worn.contains(&was) && worn.iter().any(|k| *k != was && has_list(*k))
+    let same = worn.iter().filter(|k| **k == was).count();
+    same > 0 && worn.iter().any(|k| (*k != was || same > 1) && has_list(*k))
 }
 
 /// Where in the list of `kind` something is that keeps pieces of all these kinds from being on
@@ -221,37 +221,47 @@ mod tests {
     }
 
     #[test]
-    fn only_what_parts_two_kinds_stays_out() {
+    fn only_what_parts_what_is_worn_stays_out() {
         let is = |kind: u32| move |k: u32| k == kind;
         // The T-shirt's entry for the tank top, and the other way round.
         assert!(parts(TANK, &[TANK, TEE, NECKLACE], is(TEE)) && parts(TEE, &[TANK, TEE], is(TANK)));
         assert!(!parts(TANK, &[TEE, NECKLACE], is(TEE)), "the tank top is off");
         assert!(!parts(TANK, &[TANK, NECKLACE], is(TEE)), "the T-shirt is");
-        assert!(!parts(NECKLACE, &[NECKLACE, NECKLACE, TEE], is(NECKLACE)), "two of one kind");
+        assert!(parts(NECKLACE, &[NECKLACE, NECKLACE, TEE], is(NECKLACE)), "two of one kind");
+        assert!(!parts(NECKLACE, &[NECKLACE, TEE], is(NECKLACE)), "one is not in its own way");
         // Kinds can share a list: then it is about another one that has it, too.
         assert!(parts(TEE, &[TEE, HOODIE], |k| k == TEE || k == HOODIE));
     }
 
-    /// A hat from the wheel: the game puts the clothes together anew, with the hat last.
-    #[test]
-    fn two_kinds_stay_on_with_a_hat_from_the_wheel() {
-        const HAT: u32 = 5;
-        let worn = [TANK, TEE, NECKLACE, NECKLACE];
-        let with_hat = [&worn[..], &[HAT]].concat();
-        assert_eq!(kept(&with_hat, list), [false, true, false, true, true], "the game's own way");
-        // What the mod took out to put them on, and what of that stays out.
-        let lifted = |kind: u32| {
+    /// What the mod took out so that all of `worn` goes on, and what of that stays out.
+    fn left_out(worn: &[u32]) -> impl Fn(u32) -> Vec<u32> + '_ {
+        move |kind: u32| {
             let mut out = list(kind);
-            for at in in_the_way(kind, &out.clone(), &worn) {
-                if parts(out[at], &worn, |k| k == kind) {
+            for at in in_the_way(kind, &out.clone(), worn) {
+                if parts(out[at], worn, |k| k == kind) {
                     out[at] = 0;
                 }
             }
             out
-        };
-        assert_eq!(kept(&with_hat, lifted), [true, true, false, true, true]);
+        }
+    }
+
+    /// A hat from the wheel, or the strap of a gun on the shoulder: the game puts the clothes together anew, with
+    /// that last.
+    #[test]
+    fn all_of_it_stays_on_with_something_from_the_game() {
+        const HAT: u32 = 5;
+        const STRAP: u32 = 6;
+        let worn = [TANK, TEE, NECKLACE, NECKLACE, NECKLACE];
+        for new in [HAT, STRAP] {
+            let with_new = [&worn[..], &[new]].concat();
+            assert_eq!(kept(&with_new, list), [false, true, false, false, true, true], "the game's own way");
+            assert_eq!(kept(&with_new, left_out(&worn)), [true; 6]);
+        }
         // A T-shirt from a store takes the place of the one that is on, and leaves the tank top alone.
-        assert_eq!(kept(&[TANK, TEE, TEE], lifted), [true, false, true]);
+        assert_eq!(kept(&[TANK, TEE, TEE], left_out(&worn)), [true, false, true]);
+        // With a single one of each kind, the game's rules are all back.
+        assert_eq!(kept(&[NECKLACE, NECKLACE], left_out(&[TEE, NECKLACE])), [false, true]);
     }
 
     #[test]

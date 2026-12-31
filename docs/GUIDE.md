@@ -12,24 +12,31 @@ It has five sections:
   kind of thing it makes, and pages for Vice City, teams, street artists, cars and food.
 - **Characters**: everyone in the game, and the way back to yourself.
 - **Skin & body**: the shape of your body, skin tone, hair, beards, tattoos, makeup and nails.
-- **Settings**: how clothes layer, the camera, clothes for big bodies, and what is kept.
+- **Settings**: how clothes layer, the camera, clothes for big bodies, how the menu looks, and what is kept.
 
 | | Keyboard | Controller |
 |---|---|---|
 | Open or close | F3 | Hold View + D-pad down; with several mods, pick this one |
-| Move | Up and Down, numpad 8 and 2 | D-pad or left stick |
-| Another section, on a first page | Left and Right | D-pad left and right |
-| Another color or style, on a piece; less or more, on a slider | Left and Right | D-pad left and right |
+| Move from icon to icon | Arrows, numpad 8, 2, 4 and 6 | D-pad or left stick |
+| Another tab | Ctrl+Left and Right | LB and RB / L1 and R1 |
+| Another color or style | Shift+Left and Right | LT and RT / L2 and R2 |
+| Less or more, on a slider or a choice in a list | Left and Right | D-pad left and right |
 | Put on, take off, open | Enter | A / Cross |
-| Take off the highlighted piece | Delete | A / Cross on it |
+| Take off the highlighted piece | Delete | X / Square |
 | Back | Backspace or Esc | B / Circle |
-| 10 rows up or down | Page Up, Page Down | LB, RB |
-| Search | Just type | |
-| Next part of the body, or one back | Tab, Shift+Tab | Y / Triangle |
-| See the other side | Insert | X / Square |
-| Turn the camera | Numpad 7 and 9, or Ctrl+Left and Right | Right stick |
-| Move the camera up and down | Ctrl+Up and Down | Right stick |
-| Zoom | Home and End | Triggers |
+| Search | `/`, Ctrl+F, or just type | Y / Triangle, then pick letters |
+| A page up or down | Page Up, Page Down | |
+| Next part of the body, or one back | Tab, Shift+Tab | Press the right stick |
+| See the other side | Insert | |
+| Turn the camera | Numpad 7 and 9, or [ and ] | Right stick |
+| Move the camera up and down | Ctrl+Up and Down | |
+| Zoom | Home and End | Right stick |
+
+The buttons at the bottom of the menu are those of whatever you used last: the keyboard, an Xbox or a PlayStation
+controller. **Buttons shown** in the settings picks one for good.
+
+While the letters are there, the D-pad goes from letter to letter, A or Cross types, X or Square erases, Y or
+Triangle makes a space, and B or Circle goes to what was found.
 
 ### How it is sorted
 
@@ -43,16 +50,16 @@ A category has a page for each kind of piece, and a kind has one for each type:
 It is one store: what Jason and Lucia can buy in the game and what only NPCs wear are on the same pages. What
 has a real name in the game comes first, then the rest by what it looks like.
 
-- **One row is one design.** Left and Right go through its colors and styles; the row says how many
-  there are. The game has no designs for what only NPCs wear: there, everything with the same shape is one row,
-  with each color once. If that is the shape of one of Jason's or Lucia's designs, it is one more color in that
-  row. Hundreds of plain hats in slightly different colors are a few rows that way. The ones the
+- **One icon is one design.** Shift with Left and Right goes through its colors and styles; the line under the
+  icons says how many there are. The game has no designs for what only NPCs wear: there, everything with the same
+  shape is one icon, with each color once. If that is the shape of one of Jason's or Lucia's designs, it is one more
+  color of it. Hundreds of plain hats in slightly different colors are a few icons that way. The ones the
   menu leaves out are found by their hash.
 - **It follows who you play.** With **Only what fits my character** on, Jason has clothes cut for men and
   Lucia has those cut for women, and so do the people you turn into. Jewelry, glasses, hats and bags don't
   lie on the body, so both have all of them. Where the game has one version for him and one for her, each
   gets their own.
-- **Color** is the first row of a longer list. Left and Right on it show only what there is in black,
+- **Color** is the first icon of a longer list. Shift with Left and Right on it shows only what there is in black,
   red, gold and so on.
 - **Show clothes for** in the settings:
 
@@ -66,7 +73,7 @@ lists.
 
 ### Brands
 
-The game doesn't have real brands but its own, and many of them are a joke about a real one. A brand's row
+The game doesn't have real brands but its own, and many of them are a joke about a real one. A brand's page
 says which one players and the press see in it, like Nike for Eris, and typing `nike` finds Eris too.
 31 of the 90 have such a note. It is their reading, not something the game says; the sources are at the
 top of `src/brands.rs`. The brand of a piece comes from the name the game sells it under. What only
@@ -111,10 +118,10 @@ one takes it off, along with other tattoos that cover the whole body. Single tat
 
 Rest on a piece for a moment and your character wears it. Scroll on and it is gone again. What you
 have on stays on until the next piece has loaded, so you are not left naked in between. Pieces that
-only NPCs wear have to be loaded first: the row says so.
+only NPCs wear have to be loaded first: the card says so.
 
 - **Enter** keeps it on. Enter again takes it off.
-- **Left and Right** go through its colors and styles, which show right away too. The card says which
+- **Shift with Left and Right** goes through its colors and styles, which show right away too. The card says which
   one you see, like "3 of 14".
 - The card at the bottom right says what will come off, and whether the piece goes well with what you
   wear.
@@ -123,6 +130,29 @@ only NPCs wear have to be loaded first: the row says so.
 
 It works on foot. In a vehicle, in a cutscene or when you are down, the menu still opens, but nothing
 is tried on and the camera stays where it is. Turn it off with **Try on while scrolling**.
+
+### How the menu looks
+
+All of this is in the settings:
+
+- **Menu look** is **Color** or **Clear glass**, which has no colors at all and lets more of the game through.
+- **Menu size** is small, medium or large. Large is as high as the screen.
+- **Liquid Glass** makes the glass clearer or darker.
+- **Moving background** lets big soft lights move slowly behind the glass.
+- **Menu sounds** has three sets, and Off.
+
+### Pictures on the icons
+
+With **Pictures on the icons** in the settings, each piece shows on your character instead of its icon. It is off at
+first. As soon as a piece is on your character and the camera stands still, the mod takes a small picture of it, and
+from then on that is its icon.
+
+- **Take pictures of these**, at the end of a list, takes all that are missing there. Any key stops it. It is one step
+  up from the first icon.
+- **Take all pictures again** in the settings starts over, for when your character looks different now.
+
+The mod copies only the part of the game's window that your character is in, and only while the game is in front. The
+pictures are files of about 7 KB in `viper-wardrobe-fashion\pictures`, beside the settings, and stay on your PC.
 
 ### Layers
 
@@ -175,12 +205,13 @@ and while it stood still.
 
 ### Search
 
-Type on the first page to search everything, or in a category to search only that one:
+Press `/` (Y or Triangle on a controller) or just type. On the first page that searches everything, in a category only
+that one:
 
 - names and brands: `canvas high tops`, `vintage t-shirt`, `eris`, `nike`
 - colors, styles and kinds: `red hoodie`, `black cowboy hat`, `neck tattoo`, `gold ring`
 - everyday words: `heels`, `sweater`, `joggers`, `ski mask`, `gray beanie`, `chain`
-- a hash: `0x3E26467A` (use the number row; the numpad moves the selection)
+- a hash: `0x3E26467A` (use the number row; the numpad moves from icon to icon)
 - in Characters, a name or a job: `raul`, `police`, `nurse`, `dog`
 
 A list shows at most 2,500 pieces; a search finds the rest.
@@ -277,8 +308,8 @@ keeping both characters and clothes.
 | Armor & holsters | 217 | Body armor, holsters, loadouts |
 | Badges, patches & extras | 238 | Badges, patches, pins, aprons, towels |
 
-That is what version 0.9.0 lists for game version 1.0.2.1: about 50,000 pieces, with every color of a design
-counted as one. 417 of them are for big bodies. The menu shows about 8,400 rows for Jason and as many for Lucia,
+That is what the mod lists for game version 1.0.2.1: about 50,000 pieces, with every color of a design
+counted as one. 417 of them are for big bodies. The menu shows about 8,400 icons for Jason and as many for Lucia,
 because all colors of a design share one and the other body's clothes are hidden.
 
 ## The hash files
@@ -332,12 +363,13 @@ hour before its last changes, with Jason. The looks saved under the old name cam
 and Kodak Black's chain stayed on, the sliders and ready-made bodies changed his shape, he wore the tattoos of
 three characters and then had his own again, and a saved outfit came back whole: 37 of 37 pieces. Lucia tried
 on dresses. The game kept 60 pictures a second with the menu open. An early build of v0.6.1 passed a shorter
-test. In v0.8.0 the new menu and its sounds worked, and so did somebody else's look, but the character flickered
-when clothes changed. **What has only passed the automatic checks so far:** the fix for that flicker, clothes that
-stay on when you switch, the open mouth for grills, and the start in LARP More Better 0.9, which was tried on a
-stand-in for the game (all new in v0.9.0), and also clothes that stay on after
-rides, missions and the wheel, the message while you carry loot, getting dressed out of bed, the camera beside
+test. In v0.8.0 the menu of that time and somebody else's look worked, but the character flickered when clothes changed.
+v0.9.0 was played with Modmee's Character Editor beside it: somebody else's look didn't last there, and chains got
+lost with a gun on the shoulder. **What has only passed the automatic checks so far:** all that is new in v0.9.6,
+which is the glass menu, the buttons for controllers, the search with letters, the sounds, and the fixes for those
+two losses. Also the start in LARP More Better 0.9, which was tried on a stand-in for the game, clothes that stay on
+after rides, missions and the wheel, the message while you carry loot, getting dressed out of bed, the camera beside
 walls, and saved outfits after a restart.
 Earlier versions: v0.5.1 kept Lucia's underwear on, v0.5.0 also loaded from VISE's `plugins` folder and turned
 Jason into Lucia, and v0.4.1 kept six necklaces, two watches and a T-shirt under a hoodie on together. Other
-mods that dress or swap the player were not tried together with this one.
+mods that dress or swap the player than Modmee's were not tried together with this one.

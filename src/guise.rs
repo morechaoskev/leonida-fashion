@@ -90,7 +90,7 @@ const BIG: [u64; 14] = [
     0xA855_9B59_58DB_F836, 0xF19C_4DBC_35D7_3C16, 0x66F0_0756_E418_3666, 0x1B8B_A808_2268_06C6,
 ];
 /// What nobody can do without: these only come off for others of their kind.
-const NEEDED: [u32; 6] = [HEAD, EYES, EYECAPS, TEETH, UPPER, LOWER];
+pub const NEEDED: [u32; 6] = [HEAD, EYES, EYECAPS, TEETH, UPPER, LOWER];
 
 /// The style all of [`OWN`] have.
 const OWN_STYLE: u32 = 0x44E2_1C90;
@@ -110,6 +110,12 @@ const OWN: [&[(u32, u32)]; 2] = [
         (0x72C8_3830, 0xBB5A_1E47),
     ],
 ];
+
+/// Whether this is something Jason or Lucia are made of. With somebody else's face or body on, it is only there
+/// because the game or another mod put it back.
+pub fn is_own(lead: usize, hash: u32) -> bool {
+    OWN[lead].iter().any(|o| o.0 == hash)
+}
 
 /// Where the loans are written down, by main character.
 const KEPT: &str = "guise.";

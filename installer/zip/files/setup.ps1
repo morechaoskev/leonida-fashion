@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$Version = '0.9.0'
+$Version = '0.9.6'
 $Repo = 'morechaoskev/leonida-fashion'
 $Page = "https://github.com/$Repo"
 $Asi = 'LeonidaFashion.asi'

@@ -1,8 +1,12 @@
 //! What the player chose on the settings page, kept in the mod's settings file.
 
+use alloc::format;
+use alloc::string::String;
+
 use viper::Game;
 
 use crate::layers::Mode;
+use crate::sounds::Set;
 use crate::wardrobe::Group;
 
 /// When the clothes a character wore come back by themselves.
@@ -44,6 +48,89 @@ impl Keep {
             Keep::Off => "off",
         }
     }
+}
+
+/// How the menu looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Color,
+    /// Glass without any color.
+    Clear,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 2] = [Theme::Color, Theme::Clear];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Theme::Color => "Color",
+            Theme::Clear => "Clear glass",
+        }
+    }
+
+    const fn word(self) -> &'static str {
+        match self {
+            Theme::Color => "color",
+            Theme::Clear => "clear_glass",
+        }
+    }
+}
+
+/// How big the menu is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Size {
+    Small,
+    Medium,
+    /// Nearly as high as the screen.
+    #[default]
+    Large,
+}
+
+impl Size {
+    pub const ALL: [Size; 3] = [Size::Small, Size::Medium, Size::Large];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Size::Small => "Small",
+            Size::Medium => "Medium",
+            Size::Large => "Large",
+        }
+    }
+}
+
+/// Whose names the menu gives the buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Buttons {
+    /// Those of what the player uses.
+    #[default]
+    Automatic,
+    Keyboard,
+    Xbox,
+    PlayStation,
+}
+
+impl Buttons {
+    pub const ALL: [Buttons; 4] = [Buttons::Automatic, Buttons::Keyboard, Buttons::Xbox, Buttons::PlayStation];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Buttons::Automatic => "Automatic",
+            Buttons::Keyboard => "Keyboard",
+            Buttons::Xbox => "Xbox",
+            Buttons::PlayStation => "PlayStation",
+        }
+    }
+}
+
+/// How far the glass can be made clearer (below 0) or darker, and by how much at once.
+pub const GLASS_MOST: i32 = 100;
+const GLASS_STEP: i32 = 25;
+
+/// The glass a step clearer or darker.
+pub fn glass_turned(now: i32, darker: bool) -> i32 {
+    (now + if darker { GLASS_STEP } else { -GLASS_STEP }).clamp(-GLASS_MOST, GLASS_MOST)
 }
 
 /// For which bodies the menu can have clothes, the usual choice first.
@@ -91,11 +178,12 @@ pub enum Switch {
     CarryClothes,
     OnlyMyFit,
     ShowTeeth,
-    Sounds,
+    MovingLight,
+    Pictures,
 }
 
 impl Switch {
-    const ALL: [Switch; 8] = [
+    const ALL: [Switch; 9] = [
         Switch::LivePreview,
         Switch::Camera,
         Switch::SmoothCamera,
@@ -103,7 +191,8 @@ impl Switch {
         Switch::CarryClothes,
         Switch::OnlyMyFit,
         Switch::ShowTeeth,
-        Switch::Sounds,
+        Switch::MovingLight,
+        Switch::Pictures,
     ];
 
     const fn key(self) -> &'static str {
@@ -115,7 +204,8 @@ impl Switch {
             Switch::CarryClothes => "carry_clothes",
             Switch::OnlyMyFit => "only_my_fit",
             Switch::ShowTeeth => "show_teeth",
-            Switch::Sounds => "menu_sounds",
+            Switch::MovingLight => "moving_background",
+            Switch::Pictures => "pictures",
         }
     }
 }
@@ -131,7 +221,16 @@ pub struct Settings {
     pub only_my_fit: bool,
     /// The lips open while grills are picked.
     pub show_teeth: bool,
-    pub sounds: bool,
+    /// Light moves in the menu's glass.
+    pub moving_light: bool,
+    /// Photos beside the names, taken while the player looks around.
+    pub pictures: bool,
+    pub sounds: Set,
+    pub theme: Theme,
+    pub size: Size,
+    /// How clear (−100) or dark (100) the glass is.
+    pub glass: i32,
+    pub buttons: Buttons,
     pub layering: Mode,
     pub keep_clothes: Keep,
     /// The last group of clothes the menu shows.
@@ -148,7 +247,14 @@ impl Default for Settings {
             carry_clothes: true,
             only_my_fit: true,
             show_teeth: true,
-            sounds: true,
+            moving_light: true,
+            // Until they are better than photos of the character.
+            pictures: false,
+            sounds: Set::default(),
+            theme: Theme::default(),
+            size: Size::default(),
+            glass: 0,
+            buttons: Buttons::default(),
             layering: Mode::default(),
             keep_clothes: Keep::default(),
             clothes_of: Group::default(),
@@ -166,7 +272,8 @@ impl Settings {
             Switch::CarryClothes => &mut self.carry_clothes,
             Switch::OnlyMyFit => &mut self.only_my_fit,
             Switch::ShowTeeth => &mut self.show_teeth,
-            Switch::Sounds => &mut self.sounds,
+            Switch::MovingLight => &mut self.moving_light,
+            Switch::Pictures => &mut self.pictures,
         }
     }
 
@@ -186,6 +293,21 @@ impl Settings {
                 s.set(which, on);
             }
         }
+        if let Some(word) = file.get("menu_sounds") {
+            s.sounds = sounds(&word).unwrap_or_default();
+        }
+        if let Some(word) = file.get("menu_look") {
+            s.theme = theme(&word).unwrap_or_default();
+        }
+        if let Some(word) = file.get("menu_size") {
+            s.size = named(&Size::ALL, Size::name, &word).unwrap_or_default();
+        }
+        if let Some(word) = file.get("liquid_glass") {
+            s.glass = glass(&word).unwrap_or_default();
+        }
+        if let Some(word) = file.get("buttons_shown") {
+            s.buttons = named(&Buttons::ALL, Buttons::name, &word).unwrap_or_default();
+        }
         if let Some(word) = file.get("layering") {
             s.layering = layering(&word).unwrap_or_default();
         }
@@ -203,11 +325,42 @@ impl Settings {
         for which in Switch::ALL {
             file.set(which.key(), self.is_on(which))?;
         }
+        file.set("menu_sounds", lower(self.sounds.name()))?;
+        file.set("menu_look", self.theme.word())?;
+        file.set("menu_size", lower(self.size.name()))?;
+        file.set("liquid_glass", format!("{}", self.glass))?;
+        file.set("buttons_shown", lower(self.buttons.name()))?;
         file.set("layering", layer_word(self.layering))?;
         file.set("keep_clothes", self.keep_clothes.word())?;
         file.set("show_clothes_of", of_group(self.clothes_of).2)?;
         file.save()
     }
+}
+
+fn lower(name: &str) -> String {
+    name.to_ascii_lowercase()
+}
+
+/// The choice that is called `word`.
+fn named<T: Copy>(all: &[T], name: fn(T) -> &'static str, word: &str) -> Option<T> {
+    all.iter().copied().find(|x| word.trim().eq_ignore_ascii_case(name(*x)))
+}
+
+/// Before there were several sets, it was only on or off.
+fn sounds(word: &str) -> Option<Set> {
+    match word.trim() {
+        "true" => Some(Set::default()),
+        "false" => Some(Set::Off),
+        word => named(&Set::ALL, Set::name, word),
+    }
+}
+
+fn glass(word: &str) -> Option<i32> {
+    word.trim().parse::<i32>().ok().map(|n| n.clamp(-GLASS_MOST, GLASS_MOST))
+}
+
+fn theme(word: &str) -> Option<Theme> {
+    Theme::ALL.into_iter().find(|t| word.trim().eq_ignore_ascii_case(t.word()))
 }
 
 fn layering(word: &str) -> Option<Mode> {
@@ -235,10 +388,22 @@ mod tests {
     #[test]
     fn choices_are_found_again() {
         assert!(Mode::ALL.iter().all(|m| layering(layer_word(*m)) == Some(*m)));
+        assert!(Theme::ALL.iter().all(|t| theme(t.word()) == Some(*t)));
         assert!(Keep::ALL.iter().all(|k| keep(k.word()) == Some(*k)));
         assert_eq!(keep(" ALWAYS "), Some(Keep::Always));
         assert!(CLOTHES_OF.iter().all(|g| group(of_group(*g).2) == Some(*g)));
         assert_eq!((keep("maybe"), layering(""), group("children")), (None, None, None));
+        assert!(Set::ALL.iter().all(|x| sounds(&lower(x.name())) == Some(*x)));
+        assert_eq!((sounds("true"), sounds("false"), sounds("loud")), (Some(Set::Taps), Some(Set::Off), None));
+        assert!(Size::ALL.iter().all(|x| named(&Size::ALL, Size::name, &lower(x.name())) == Some(*x)));
+        assert!(Buttons::ALL.iter().all(|x| named(&Buttons::ALL, Buttons::name, &lower(x.name())) == Some(*x)));
+        assert_eq!((glass("-25"), glass(" 400 "), glass("dark")), (Some(-25), Some(100), None));
+    }
+
+    #[test]
+    fn the_glass_stops_at_both_ends() {
+        assert_eq!((glass_turned(0, true), glass_turned(-100, false), glass_turned(100, true)), (25, -100, 100));
+        assert_eq!((0..8).fold(-100, |g, _| glass_turned(g, true)), 100);
     }
 
     #[test]
@@ -252,6 +417,7 @@ mod tests {
     fn a_switch_changes_only_itself() {
         for which in Switch::ALL {
             let mut s = Settings::default();
+            Switch::ALL.iter().for_each(|w| s.set(*w, true));
             s.set(which, false);
             assert!(Switch::ALL.iter().all(|w| s.is_on(*w) == (*w != which)));
         }

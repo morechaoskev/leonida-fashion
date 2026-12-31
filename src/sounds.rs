@@ -1,5 +1,6 @@
-//! The sounds of the menu: a tick for every row, soft chimes for pages and clothes. They are made by
-//! `ui/make_sounds.py` and are part of the mod's own file.
+//! The sounds of the menu: short dry taps of real wood, glass and stone, in three sets to choose from. They are cut
+//! by `ui/make_sounds.py` from recordings of the University of Iowa Electronic Music Studios, which may be used for
+//! anything, and are part of the mod's own file.
 //!
 //! Windows plays them (`winmm.dll`), on a thread of its own so that the game never waits for it. The
 //! thread starts with the first sound and ends when the menu has been quiet for a while.
@@ -7,8 +8,13 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Sound {
-    /// Another row.
-    Tick,
+    /// One step further. The same tap six times, never quite alike, as when a finger does it; see [`Sound::step`].
+    Tick0,
+    Tick1,
+    Tick2,
+    Tick3,
+    Tick4,
+    Tick5,
     /// Another color, another choice, a switch.
     Turn,
     /// Another tab.
@@ -31,14 +37,56 @@ pub enum Sound {
 
 const SOUNDS: usize = Sound::No as usize + 1;
 
+impl Sound {
+    /// The sound of a step, the `n`th since the menu opened: always the same tap, but not a copy of the last one.
+    pub fn step(n: usize) -> Sound {
+        // Not one after the other: nobody should hear a pattern in it.
+        const TAPS: [Sound; 6] = [Sound::Tick0, Sound::Tick3, Sound::Tick1, Sound::Tick4, Sound::Tick2, Sound::Tick5];
+        TAPS[n % TAPS.len()]
+    }
+}
+
+/// How the menu sounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Set {
+    #[default]
+    Taps,
+    Glass,
+    Wood,
+    Off,
+}
+
+impl Set {
+    pub const ALL: [Set; 4] = [Set::Taps, Set::Glass, Set::Wood, Set::Off];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Set::Taps => "Taps",
+            Set::Glass => "Glass",
+            Set::Wood => "Wood",
+            Set::Off => "Off",
+        }
+    }
+}
+
+/// How many sets there are, without the silent one.
+const SETS: usize = Set::Off as usize;
+
 /// Where every sound is and how long, then the sounds; see `ui/make_sounds.py`.
 static PCM: &[u8] = include_bytes!("sounds.pcm");
 
-/// The samples of a sound, 16 bits each.
+/// The samples of a sound, 16 bits each. `n` counts through the sounds of the first set, then the second one.
 fn samples(n: usize) -> &'static [u8] {
     let word = |at: usize| PCM.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    let (at, len) = if n < SOUNDS { (word(n * 8), word(n * 8 + 4)) } else { (0, 0) };
+    let (at, len) = if n < SETS * SOUNDS { (word(n * 8), word(n * 8 + 4)) } else { (0, 0) };
     PCM.get(at..at.saturating_add(len)).unwrap_or(&[])
+}
+
+/// Where [`samples`] has a sound of a set.
+#[cfg_attr(not(all(windows, not(test))), allow(dead_code))]
+fn place(set: Set, sound: Sound) -> Option<usize> {
+    (set != Set::Off).then(|| set as usize * SOUNDS + sound as usize)
 }
 
 /// Which of the voices plays the next sound: one that is silent, else the one that started first.
@@ -52,7 +100,7 @@ fn next_voice(started: &[Option<u32>]) -> usize {
 pub use player::play;
 
 #[cfg(not(all(windows, not(test))))]
-pub fn play(_: Sound) {}
+pub fn play(_: Set, _: Sound) {}
 
 #[cfg(all(windows, not(test)))]
 mod player {
@@ -62,7 +110,7 @@ mod player {
     use viper_rt::sys;
     use viper_rt::win32::{find_export, find_module};
 
-    use super::{next_voice, samples, Sound, SOUNDS};
+    use super::{next_voice, place, samples, Set, Sound, SETS, SOUNDS};
     use crate::sounds::layout::{Format, Header, DONE, MAPPER};
 
     /// Sounds that wait for the thread, as their number and 1; the next free place goes round.
@@ -74,8 +122,8 @@ mod player {
     /// Windows can't play anything here.
     static MUTE: AtomicBool = AtomicBool::new(false);
 
-    /// How many sounds can be heard at the same time.
-    const VOICES: usize = 4;
+    /// How many sounds can be heard at the same time. The quiet end of one lasts through some more steps.
+    const VOICES: usize = 8;
     /// How often the thread looks for sounds, and how long it stays without any.
     const LOOK_MS: u32 = 4;
     const STAY_MS: u64 = 30_000;
@@ -84,12 +132,10 @@ mod player {
     static REFUSED: AtomicU32 = AtomicU32::new(0);
 
     /// Plays a sound soon. Never waits.
-    pub fn play(sound: Sound) {
-        if MUTE.load(Ordering::Relaxed) {
-            return;
-        }
+    pub fn play(set: Set, sound: Sound) {
+        let Some(n) = place(set, sound).filter(|_| !MUTE.load(Ordering::Relaxed)) else { return };
         let at = NEXT.fetch_add(1, Ordering::Relaxed) as usize % PLACES;
-        QUEUE[at].store(sound as u8 + 1, Ordering::Release);
+        QUEUE[at].store(n as u8 + 1, Ordering::Release);
         wake();
     }
 
@@ -193,7 +239,7 @@ mod player {
                 }
                 for q in &QUEUE {
                     let n = usize::from(q.swap(0, Ordering::AcqRel));
-                    if n == 0 || n > SOUNDS {
+                    if n == 0 || n > SETS * SOUNDS {
                         continue;
                     }
                     let v = &mut voices[next_voice(&voices.each_ref().map(|v| v.started))];
@@ -240,8 +286,8 @@ mod player {
 /// What Windows wants to know about a sound (`mmeapi.h`).
 #[cfg_attr(not(all(windows, not(test))), allow(dead_code))]
 mod layout {
-    /// The one in `ui/make_sounds.py`.
-    const RATE: u32 = 24_000;
+    /// The one in `ui/make_sounds.py`, and what Windows mixes in on most PCs.
+    const RATE: u32 = 48_000;
     /// The device the player chose in Windows (`WAVE_MAPPER`).
     pub const MAPPER: u32 = u32::MAX;
     /// The sound is over (`WHDR_DONE`).
@@ -260,9 +306,9 @@ mod layout {
     }
 
     impl Format {
-        /// Plain samples of 16 bits, mono.
+        /// Plain samples of 16 bits, one for the left and one for the right ear.
         pub const fn new() -> Self {
-            Format { tag: 1, channels: 1, rate: RATE, bytes_a_second: RATE * 2, block: 2, bits: 16, more: 0 }
+            Format { tag: 1, channels: 2, rate: RATE, bytes_a_second: RATE * 4, block: 4, bits: 16, more: 0 }
         }
     }
 
@@ -296,17 +342,29 @@ mod tests {
 
     #[test]
     fn every_sound_is_there_and_ends_in_silence() {
-        for n in 0..SOUNDS {
+        const ALL: usize = SETS * SOUNDS;
+        for n in 0..ALL {
             let s = samples(n);
-            assert!(s.len() > 1000 && s.len() % 2 == 0, "sound {n}: {} bytes", s.len());
+            // From 0.02 to one second.
+            assert!((4_000..192_000).contains(&s.len()) && s.len() % 4 == 0, "sound {n}: {} bytes", s.len());
             let at = |i: usize| i16::from_le_bytes([s[i * 2], s[i * 2 + 1]]).unsigned_abs();
             let loudest = (0..s.len() / 2).map(at).max().unwrap();
             // Soft, and without a click at either end.
-            assert!((5000..18000).contains(&loudest), "sound {n}: {loudest}");
-            assert!(at(0) < 200 && at(s.len() / 2 - 1) < 200, "sound {n}");
+            assert!((1_000..8_000).contains(&loudest), "sound {n}: {loudest}");
+            assert!(at(0) < 100 && at(1) < 100 && at(s.len() / 2 - 1) < 100 && at(s.len() / 2 - 2) < 100, "sound {n}");
         }
-        assert!(samples(SOUNDS).is_empty());
-        assert_eq!((0..SOUNDS).map(|n| samples(n).len()).sum::<usize>() + SOUNDS * 8, PCM.len());
+        assert!(samples(ALL).is_empty() && ALL < 255);
+        assert_eq!((0..ALL).map(|n| samples(n).len()).sum::<usize>() + ALL * 8, PCM.len());
+    }
+
+    #[test]
+    fn every_set_has_its_own_sounds() {
+        assert_eq!((place(Set::Taps, Sound::Tick0), place(Set::Wood, Sound::No), place(Set::Off, Sound::On)), (Some(0), Some(44), None));
+        // Steps are short in all of them, and never twice the same.
+        for set in [Set::Taps, Set::Glass, Set::Wood] {
+            let step = |n| samples(place(set, Sound::step(n)).unwrap());
+            assert!((0..6).all(|n| step(n).len() < 192_000 / 10 && step(n) != step(n + 1)), "{}", set.name());
+        }
     }
 
     #[test]

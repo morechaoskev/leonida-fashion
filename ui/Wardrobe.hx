@@ -10,7 +10,9 @@
 
 import flash.display.Sprite;
 import flash.events.Event;
+import Art;
 import Cards;
+import Flow;
 import Panel;
 import Photos;
 
@@ -19,28 +21,64 @@ class Main extends Sprite {
 	var card:Card;
 	var view:View;
 	var fresh = true;
+	/** What `wf_look` was told last: in colors, moving and large at first. */
+	var worn = 1610;
+
+	/** How wide the screen is, in the pixels of this movie. */
+	var wide = 1920.0;
 
 	public function new() {
 		super();
+		Paint.wear(false, 0);
+		build();
+		visible = false;
+		addEventListener(Event.ENTER_FRAME, frame);
+	}
+
+	function build() {
 		view = new View();
 		addChild(view);
 		card = new Card();
 		addChild(card);
 		panel = new Panel();
 		addChild(panel);
-		visible = false;
-		addEventListener(Event.ENTER_FRAME, frame);
+	}
+
+	/**
+	 * The look: 0 in colors, 1 clear glass; whether the lava moves in the glass (1) or not (0); a small (0),
+	 * medium (1) or large (2) menu; and how clear (-100) or dark (100) the glass is.
+	 * It starts from nothing: the mod sends all of it again.
+	 */
+	@:keep public function wf_look(look:Int, move:Int, size:Int, tint:Int):Bool {
+		var all = look + 2 * move + 4 * size + 16 * (tint + 100);
+		if (all == worn) return true;
+		worn = all;
+		panel.empty();
+		card.empty();
+		Photo.tidy(true);
+		while (numChildren > 0) removeChildAt(0);
+		Stamp.forget();
+		Flow.on = move == 1;
+		Fit.take(size);
+		Paint.wear(look == 1, tint);
+		build();
+		card.dock(wide);
+		view.dock(wide);
+		if (visible) panel.begin();
+		fresh = true;
+		return true;
 	}
 
 	function frame(_:Event) {
 		if (!visible) return;
+		Flow.clock++;
 		panel.step();
 		card.step();
 		view.step();
 		Photo.tidy(false);
 		// The panel comes in from the left.
-		var d = Panel.X - panel.x;
-		panel.x = Math.abs(d) < 0.5 ? Panel.X : panel.x + d * 0.3;
+		var d = Fit.left - panel.x;
+		panel.x = Math.abs(d) < 0.5 ? Fit.left : panel.x + d * 0.3;
 		panel.alpha = Math.min(1, panel.alpha + 0.14);
 	}
 
@@ -53,15 +91,16 @@ class Main extends Sprite {
 		if (!(s > 0)) return false;
 		scaleX = scaleY = s;
 		y = (h - 1080 * s) / 2;
-		card.dock(w / s);
-		view.dock(w / s);
+		wide = w / s;
+		card.dock(wide);
+		view.dock(wide);
 		return true;
 	}
 
 	/** Shows (1) or hides (0) all of it. */
 	@:keep public function wf_show(on:Int):Bool {
 		if (on == 1 && !visible) {
-			panel.x = Panel.X - 60;
+			panel.x = Fit.left - 60;
 			panel.alpha = 0;
 			panel.begin();
 			card.alpha = 0;
@@ -84,7 +123,7 @@ class Main extends Sprite {
 
 	/**
 	 * The top of the panel: which tab (from 0), where in it, "3 / 25", the text of the search, and
-	 * the invitation to type ("" on a page that can't be searched).
+	 * the invitation to type ("" on a page that can't be searched), behind a tab with the key for it.
 	 */
 	@:keep public function wf_head(tab:Int, path:String, count:String, text:String, hint:String):Bool {
 		panel.head(tab, path, count, text, hint, fresh);
@@ -98,11 +137,12 @@ class Main extends Sprite {
 	 * Icon: see `Art.button`, or nothing. A label of `@` and a number is the name of that brand, the
 	 * way it writes itself. Mark: `1` worn, `2` loading, `0` neither.
 	 * `selected` is the highlighted one of them, `top` how many come before them, `count` how many
-	 * there are, `page` another number for another page. With `photos` 1 the rows are fewer and
-	 * higher, and have one more part: the path of a photo, or nothing while there is none.
+	 * there are, `page` another number for another page. With `icons` 1 they are icons side by side, like
+	 * the apps of a phone, and have one more part: the path of a photo, or nothing while there is none.
+	 * Mark `n5` is a 5 on the corner of the icon.
 	 */
-	@:keep public function wf_rows(text:String, selected:Int, top:Int, count:Int, page:Int, photos:Int):Bool {
-		panel.fill(text, selected, top, count, page, photos == 1);
+	@:keep public function wf_rows(text:String, selected:Int, top:Int, count:Int, page:Int, icons:Int):Bool {
+		panel.fill(text, selected, top, count, page, icons == 1);
 		return true;
 	}
 
@@ -119,6 +159,12 @@ class Main extends Sprite {
 	 */
 	@:keep public function wf_card(title:String, where:String, look:String, at:Int, of:Int, fit:String, tone:Int, mode:Int):Bool {
 		card.show(title, where, look, at, of, fit, tone, mode);
+		return true;
+	}
+
+	/** The letters for typing with a controller, and which of them is chosen, from 0; -1 for none. Comes before the rows. */
+	@:keep public function wf_board(at:Int):Bool {
+		panel.board(at);
 		return true;
 	}
 
@@ -143,8 +189,7 @@ class Wardrobe {
 		root.wf_foot = m.wf_foot;
 		root.wf_card = m.wf_card;
 		root.wf_view = m.wf_view;
-		#if preview
-		Preview.start(m);
-		#end
+		root.wf_look = m.wf_look;
+		root.wf_board = m.wf_board;
 	}
 }

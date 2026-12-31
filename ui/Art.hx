@@ -1,7 +1,10 @@
+import flash.display.Bitmap;
+import flash.display.DisplayObject;
 import flash.display.Graphics;
 import flash.display.Shape;
 import flash.display.Sprite;
-import flash.text.TextField;
+import Glass;
+import Txt;
 
 /** Draws the pictures and the title. How they are written down is in make_art.py. */
 class Art {
@@ -81,6 +84,27 @@ class Art {
 		return (StringTools.fastCodeAt(d, at) - FIRST) * BASE + StringTools.fastCodeAt(d, at + 1) - FIRST;
 	}
 
+	/** The families of colors that clothes come in, a letter each; see `TINTS` in designs.rs. */
+	public static inline var TINTS = "kwgnroyebupdsc";
+	public static var COLORS = [0x23212B, 0xF6F3EA, 0x8F93A3, 0x9A6B45, 0xE23B45, 0xFF8A2B, 0xFFD23F, 0x3FB56B, 0x3D7BF0, 0x9354E8, 0xFF7FC2, 0xE0B04A, 0xCBD3E2, 0x6F7C47];
+
+	/** The tones of a thing in its own color. */
+	static function cloth(c:Int):Array<Int> {
+		return [Paint.mix(c, 0xFFFFFF, 0.16), Paint.mix(c, 0x000000, 0.06), Paint.mix(c, 0x000000, 0.20), Paint.mix(c, 0x000000, 0.36), Paint.mix(c, 0x000000, 0.58), 0x20222C];
+	}
+
+	/** A piece in its own color, on a white tile, or on a dark one if it is white itself. */
+	static function piece(on:Sprite, key:String, at:Int) {
+		var t = TINTS.indexOf(key.charAt(at + 1)), pale = t == 1 || t == 12, s = new Shape(), c = COLORS[t < 0 ? 0 : t];
+		on.addChild(pane("tileshade", 0, 0));
+		on.addChild(s);
+		if (pale) Paint.blend(s.graphics, 0, 0, 100, 100, 23, 0x777D96, 0.96, 0x474C62, 0.96, true) else Paint.blend(s.graphics, 0, 0, 100, 100, 23, 0xFFFFFF, 0.97, 0xDFE2EC, 0.97, true);
+		on.addChild(pane("tilelight", 0, 0));
+		s = new Shape();
+		on.addChild(s);
+		draw(s.graphics, key.substr(0, at), 16, 16, 68, cloth(c));
+	}
+
 	/** A picture on its tile, 36 x 36: `name:color` for a thing, `@number` for a brand. */
 	public static function button(g:Graphics, key:String) {
 		var brand = key.charAt(0) == "@", at = key.indexOf(":");
@@ -89,6 +113,52 @@ class Art {
 		Paint.gel(g, 0, 0, 36, 36, 10, light, dark);
 		draw(g, brand ? Brand.picture(key) : key.substr(0, at), 5.5, 5.5, 25, Paint.tones(dark));
 	}
+
+	/** The sign of a brand on the corner of a piece. */
+	static function mark(on:Sprite, key:String) {
+		var s = new Shape(), g = s.graphics, own = Brand.color(key), dark = Paint.mix(own, 0x000000, 0.06);
+		on.addChild(s);
+		Paint.box(g, 65, 66, 35, 35, 11, 0x000000, 0.30);
+		if (Paint.clear) Paint.box(g, 65, 64.5, 35, 35, 11, 0x24262F, 0.94) else Paint.blend(g, 65, 64.5, 35, 35, 11, Paint.mix(own, 0xFFFFFF, 0.26), 1, dark, 1, true);
+		Paint.edges(g, 65, 64.5, 35, 35, 11, 1, 0.8, 1, 0);
+		draw(g, Brand.picture(key), 69.5, 69, 26, Paint.tones(dark));
+	}
+
+	/**
+	 * The same as large as the icon of an app, 100 x 100, under glass. `name=letter` is a piece in its own color, and
+	 * with `@number` behind it, it has the sign of that brand on its corner.
+	 */
+	public static function app(on:Sprite, key:String) {
+		var cut = key.indexOf("="), sign = key.indexOf("@", 1);
+		if (sign > 0) {
+			app(on, key.substr(0, sign));
+			return mark(on, key.substr(sign));
+		}
+		if (cut > 0) {
+			if (!Paint.clear) return piece(on, key, cut);
+			key = key.substr(0, cut) + ":0";
+		}
+		var brand = key.charAt(0) == "@", at = key.indexOf(":"), s = new Shape(), g = s.graphics;
+		var n = brand ? 0 : Std.parseInt(key.substr(at + 1)), own = brand ? Brand.color(key) : 0;
+		var light = brand ? Paint.mix(own, 0xFFFFFF, 0.26) : LIGHT[n], dark = brand ? Paint.mix(own, 0x000000, 0.06) : DARK[n];
+		on.addChild(pane("tileshade", 0, 0));
+		on.addChild(s);
+		if (Paint.clear) Paint.blend(g, 0, 0, 100, 100, 23, Paint.SMOKE, 0.22, Paint.SMOKE, 0.12, true) else Paint.blend(g, 0, 0, 100, 100, 23, light, 0.96, dark, 0.96, true);
+		on.addChild(pane("tilelight", 0, 0));
+		s = new Shape();
+		on.addChild(s);
+		draw(s.graphics, brand ? Brand.picture(key) : key.substr(0, at), 19, 19, 62, Paint.tones(dark));
+	}
+
+	/** The light or the shade of a tile at `x, y`. */
+	public static function pane(name:String, x:Float, y:Float):Bitmap {
+		var b = new Bitmap(Glass.get(name));
+		b.smoothing = true;
+		b.scaleX = b.scaleY = 1 / Glass.DENSE;
+		b.x = x - Glass.PAD;
+		b.y = y - Glass.PAD;
+		return b;
+	}
 }
 
 /** Shows one picture at a time. Drawn ones are kept for whoever shows the same one next. */
@@ -96,27 +166,45 @@ class Stamp extends Sprite {
 	/** The drawn ones that nobody shows now, by their key. */
 	static var free:Dynamic = {};
 
+	/** Forgets them all: the next ones are drawn in another look. */
+	public static function forget() {
+		free = {};
+	}
+
 	var key = "";
-	var now:Shape;
+	var now:DisplayObject;
+	/** As large as the icon of an app. */
+	var big:Bool;
+
+	public function new(big:Bool) {
+		super();
+		this.big = big;
+	}
 
 	public function show(k:String) {
+		if (big && k != "") k = "+" + k;
 		if (k == key) return;
 		if (now != null) put();
 		key = k;
 		if (k == "") return;
-		var idle:Array<Shape> = Reflect.field(free, k);
+		var idle:Array<DisplayObject> = Reflect.field(free, k);
 		now = idle != null && idle.length > 0 ? idle.pop() : drawn(k);
 		addChild(now);
 	}
 
 	function put() {
 		removeChild(now);
-		var idle:Array<Shape> = Reflect.field(free, key);
+		var idle:Array<DisplayObject> = Reflect.field(free, key);
 		if (idle == null) Reflect.setField(free, key, [now]) else idle.push(now);
 		now = null;
 	}
 
-	static function drawn(k:String):Shape {
+	static function drawn(k:String):DisplayObject {
+		if (k.charAt(0) == "+") {
+			var on = new Sprite();
+			Art.app(on, k.substr(1));
+			return on;
+		}
 		var s = new Shape();
 		Art.button(s.graphics, k);
 		return s;
@@ -141,11 +229,15 @@ class Brand {
 		return Std.parseInt("0x" + row(key)[2]);
 	}
 
-	/** Writes the name from `x` on, with its middle at `y`, `scale` times as large as in a list if there is `room`. */
-	public static function write(t:TextField, key:String, x:Float, y:Float, room:Float, scale:Float, color:Int) {
+	/**
+	 * Writes the name from `x` on (or on both sides of it, if `middle`), with its middle at `y`, `scale` times as
+	 * large as in a list if there is `room`.
+	 */
+	public static function write(t:Word, key:String, x:Float, y:Float, room:Float, scale:Float, color:Int, middle:Bool) {
 		var f = row(key), size = Std.parseFloat(f[3]) * scale;
 		var left = Std.parseFloat(f[4]) / 1000, top = Std.parseFloat(f[5]) / 1000, right = Std.parseFloat(f[6]) / 1000, low = Std.parseFloat(f[7]) / 1000;
 		size = Math.min(size, room / (right - left));
+		if (middle) x -= (right - left) * size / 2;
 		// Its letters are always written in one size, and the whole of it made larger or smaller.
 		var k = size / Txt.LOGO;
 		Txt.put(t, x - left * size - 2 * k, y - (top + low) / 2 * size - BrandData.ABOVE * size - 2 * k, (right + 1) * Txt.LOGO, f[0], color);

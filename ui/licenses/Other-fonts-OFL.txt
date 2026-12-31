@@ -1,4 +1,4 @@
-The fonts the brands are written in; the menu itself uses Inter. Each one is under the SIL Open Font License 1.1, whose text is
+The fonts the brands are written in, and the one the logo of the mod is made with (Nunito); the menu itself uses Inter. Each one is under the SIL Open Font License 1.1, whose text is
 at the end. The files in ../ have only some of their letters, and names of their own.
 
 Abril Fatface: Copyright (c) 2011, Copyright (c) 2011, TypeTogether (www.type-together.com), with Reserved Font Names "Abril" and "Abril Fatface"
@@ -39,6 +39,7 @@ Michroma: Copyright 2011 The Michroma Project Authors (https://github.com/google
 Monoton: Copyright (c) 2011 by vernon adams. All rights reserved.
 Mr Dafoe: Copyright (c) 2004 Alejandro Paul (sudtipos@sudtipos.com), with Reserved Font Name "Mr Dafoe"
 New Rocker: Copyright (c) 2012, Pablo Impallari (www.impallari.com|impallari@gmail.com), Copyright (c) 2012, Brenda Gallo (gbrenda1987@gmail.com), Copyright (c) 2012, Rodrigo Fuenzalida (www.rfuenzalida.com|hello@rfuenzalida.com), with Reserved Font Name 'New Rocker'
+Nunito: Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
 Oleo Script: Copyright (c) 2012, Soytutype (contact@soytutype.com.ar|soytutype@gmail.com), with reserved fontname 'Oleo'
 Orbitron: Copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron".
 Outfit: Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)

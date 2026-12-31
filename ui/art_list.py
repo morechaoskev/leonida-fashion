@@ -120,6 +120,7 @@ PHOSPHOR = {
     "chains": "link",
     "clapper": "film-slate",
     "comb": "hair-dryer",
+    "controller": "game-controller",
     "crown": "crown",
     "dress": "dress",
     "ear": "ear",

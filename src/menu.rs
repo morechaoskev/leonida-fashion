@@ -18,20 +18,21 @@ use crate::dress::{self, sentence, Answer, Part, Phase, Pick};
 use crate::fit::{self, Verdict};
 use crate::icons::{self, Icon};
 use crate::hotkey;
-use crate::inputs::{Inputs, Moves};
+use crate::inputs::{Device, Inputs, Moves, BUTTON_R3, BUTTON_X, BUTTON_Y};
 use crate::keeper::Saved;
 use crate::layers::Mode;
 use crate::names::{capital, clip};
 use crate::notice;
 use crate::npcs::{NPCS, SECTIONS};
 use crate::pages::{self, Act, Entry, Now, Outline, Screen, Tab};
-use crate::panel::{Card, Head, Kind, Line, List, Shown, State, Tone, ROWS};
+use crate::panel::{self, Card, Head, Kind, Line, List, Mark, Shown, State, Tone, CELLS, COLUMNS, LETTERS, ROWS};
 use crate::people;
+use crate::photos::{self, Key, Next, Row as Pose, Run, Taken};
 use crate::search;
-use crate::settings::{self, Keep, Switch};
+use crate::settings::{self, Buttons, Keep, Size, Switch, Theme};
 use crate::smooth;
 use crate::shelves::Shelf;
-use crate::sounds::{self, Sound};
+use crate::sounds::{self, Set, Sound};
 use crate::views::{self, View};
 use crate::wardrobe::{Filter, Look, Piece, Wardrobe};
 use crate::{catalog, fast, App};
@@ -65,8 +66,52 @@ struct Open {
     version: u64,
     plain: bool,
     entries: Vec<Entry>,
+    /// Icons side by side instead of rows.
+    icons: bool,
+    /// Opened to type a search: its field waits for letters.
+    seeks: bool,
     /// The first row on the screen.
     top: usize,
+}
+
+/// Whether a page has icons side by side, like a phone. Whatever is turned or read stays in rows.
+fn has_icons(screen: &Screen, entries: &[Entry]) -> bool {
+    let is_list = matches!(
+        screen,
+        Screen::Tab(Tab::Settings) | Screen::MenuKey | Screen::Shape(_) | Screen::Person(_) | Screen::SavedOne(_) | Screen::Rename(_) | Screen::Failed(_)
+    );
+    !is_list && entries.iter().any(|e| e.kind != Kind::Message)
+}
+
+/// The letters for typing with a controller, as `Board` in `ui/Pad.hx` has them: `<` erases and `_` is the space,
+/// as wide as three.
+const BOARD: [&str; 4] = ["1234567890", "QWERTYUIOP", "ASDFGHJKL<", "ZXCVBNM_"];
+const ERASE: usize = 2 * LETTERS + 9;
+const SPACE: usize = 3 * LETTERS + 7;
+/// The letter in the middle: all others are as near as they can be.
+const FIRST_LETTER: usize = 2 * LETTERS + 4;
+/// How many rows VIper's page has at least while the letters are there: with fewer it doesn't say which way the
+/// player went.
+const BOARD_ROWS: usize = 24;
+
+/// What a place on the board types.
+fn letter(at: usize) -> char {
+    BOARD.get(at / LETTERS).and_then(|row| row.chars().nth(at % LETTERS)).unwrap_or('_')
+}
+
+/// The place on the board that way from `at`, around the edges.
+fn on_board(at: usize, way: Way) -> usize {
+    let (row, col) = (at / LETTERS, at % LETTERS);
+    let to = match way {
+        Way::Up => (row + BOARD.len() - 1) % BOARD.len() * LETTERS + col,
+        Way::Down => (row + 1) % BOARD.len() * LETTERS + col,
+        Way::Left if at == SPACE => at - 1,
+        Way::Left => row * LETTERS + (col + LETTERS - 1) % LETTERS,
+        Way::Right if at == SPACE => row * LETTERS,
+        Way::Right => row * LETTERS + (col + 1) % LETTERS,
+        Way::PageUp | Way::PageDown => at,
+    };
+    to.min(SPACE)
 }
 
 /// The highlighted row.
@@ -141,12 +186,22 @@ pub struct Handler {
     fitting: Fitting,
     checked: Option<Checked>,
     inputs: Inputs,
+    /// The page the letters for typing with a controller are on, and which one is chosen.
+    board: Option<(u32, usize)>,
+    /// How many steps the selection made.
+    steps: usize,
     /// What the camera shows, and what the player wants to see instead of the highlighted part.
     view: Option<View>,
     own_view: Option<View>,
     camera_at: u64,
     is_calm: bool,
     calm_at: u64,
+    /// What is ready for a photo, and since when.
+    ready: Option<(Key, u64)>,
+    /// All photos of a list are being taken.
+    run: Option<Run>,
+    /// Another window was in front when the last one was taken.
+    is_away: bool,
     work: Work,
 }
 
@@ -161,9 +216,73 @@ struct Work {
     before: u64,
 }
 
+/// Where the player went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    Up,
+    Down,
+    Left,
+    Right,
+    PageUp,
+    PageDown,
+}
+
+/// Which key brought VIper's menu from one of its `count` rows to another: it only says where it is now. `paging`:
+/// one of the page keys is down.
+fn way(from: usize, to: usize, count: usize, paging: bool) -> Way {
+    let last = count.saturating_sub(1);
+    match to {
+        // A page key at the end of the list goes nowhere.
+        _ if to == from => if from == 0 { Way::PageUp } else { Way::PageDown },
+        _ if paging => if to > from { Way::PageDown } else { Way::PageUp },
+        _ if to == from + 1 || (from == last && to == 0) => Way::Down,
+        _ if to + 1 == from || (from == 0 && to == last) => Way::Up,
+        _ if to > from => Way::PageDown,
+        _ => Way::PageUp,
+    }
+}
+
+/// Where that leads among icons side by side, `cells` of them on the screen.
+fn moved(from: usize, way: Way, count: usize, cells: usize) -> usize {
+    let last = count.saturating_sub(1);
+    match way {
+        Way::Left if from == 0 => last,
+        Way::Left => from - 1,
+        Way::Right if from >= last => 0,
+        Way::Right => from + 1,
+        Way::Down if from + COLUMNS <= last => from + COLUMNS,
+        Way::Down if from / COLUMNS < last / COLUMNS => last,
+        Way::Down => from % COLUMNS,
+        Way::Up if from >= COLUMNS => from - COLUMNS,
+        Way::Up => (last / COLUMNS * COLUMNS + from % COLUMNS).min(last),
+        Way::PageDown => (from + cells).min(last),
+        Way::PageUp => from.saturating_sub(cells),
+    }
+}
+
 /// Which row is the first on the screen, so that the highlighted one and its neighbors are there.
-fn window(top: usize, selected: usize, count: usize) -> usize {
-    top.max((selected + 2).saturating_sub(ROWS)).min(selected.saturating_sub(1)).min(count.saturating_sub(ROWS))
+fn window(top: usize, selected: usize, count: usize, rows: usize) -> usize {
+    top.max((selected + 2).saturating_sub(rows)).min(selected.saturating_sub(1)).min(count.saturating_sub(rows))
+}
+
+/// How many icons are on the screen. The letters take the place of half of them.
+const fn cells(board: bool) -> usize {
+    if board { CELLS / 2 } else { CELLS }
+}
+
+/// Where the page keys lead to when `rows` are on the screen. VIper's menu went to `to`: it jumps by as many as
+/// its own list shows, and with fewer on the screen nobody would see some of them.
+fn paged(from: usize, to: usize, count: usize, rows: usize) -> usize {
+    let last = count.saturating_sub(1);
+    // Up from the first row leads to the last one, and the other way around.
+    let is_round = (from == 0 && to == last) || (from == last && to == 0);
+    if is_round || from.abs_diff(to) <= rows {
+        to
+    } else if to > from {
+        from + rows
+    } else {
+        from - rows
+    }
 }
 
 /// The title of the page a row leads to.
@@ -189,70 +308,139 @@ fn tints(w: &Wardrobe, looks: &[Look]) -> String {
     looks.iter().map(|l| letter(l).unwrap_or('-')).collect()
 }
 
-/// What the left and right keys change on a row that isn't a piece.
+/// What a row that isn't a piece has more or less of, or several of; "" if there is nothing to turn.
 fn side_word(act: &Act) -> &'static str {
     match act {
         Act::Tint => "color",
-        Act::BodyType => "body",
         Act::GuiseLook(_) => "look",
-        Act::Slide(_) => "less, more",
+        Act::Slide(_) | Act::Glass => "less, more",
         Act::FaceHeight => "lower, higher",
+        Act::BodyType | Act::Turn(_) | Act::Look | Act::Size | Act::Sounds | Act::Buttons | Act::ClothesOf | Act::Layering | Act::KeepClothes => "change",
         _ => "",
     }
 }
 
-/// The keys under the list, for the row they work on. `word` is what left and right change on it,
-/// `is_on` whether what it shows is worn, and `off` whether there is something to take off.
-fn keys(open: &Open, is_first: bool, light: Option<&Entry>, word: &str, is_on: bool, off: bool, camera: bool) -> String {
-    let mut first = Vec::from([("\u{2191} \u{2193}", "Browse")]);
-    let word = capital(word);
-    if !word.is_empty() {
-        first.push(("\u{2190} \u{2192}", &word));
-    } else if is_first {
-        first.push(("\u{2190} \u{2192}", "Section"));
+/// The names of the buttons.
+#[derive(Clone, Copy)]
+struct Names {
+    /// Buttons of a controller, and those of a PlayStation.
+    pad: bool,
+    sony: bool,
+}
+
+impl Names {
+    /// Those of what the player uses, unless they chose others.
+    fn of(chosen: Buttons, used: Device) -> Names {
+        let (pad, sony) = match (chosen, used) {
+            (Buttons::Keyboard, _) | (Buttons::Automatic, Device::Keyboard) => (false, false),
+            (Buttons::Xbox, _) | (Buttons::Automatic, Device::Xbox) => (true, false),
+            (Buttons::PlayStation, _) | (Buttons::Automatic, Device::PlayStation) => (true, true),
+        };
+        Names { pad, sony }
     }
-    let enter = light.map_or("", |e| match &e.act {
+
+    /// A button as the movie draws it, or two of them: `ui/Pad.hx` has their names.
+    fn button(self, names: &str) -> String {
+        let sign = if self.sony { "~p" } else { "~x" };
+        names.split(' ').map(|n| format!("{sign}{n}")).collect::<Vec<_>>().join(" ")
+    }
+
+    fn pick(self, key: &str, button: &str) -> String {
+        if self.pad { self.button(button) } else { key.to_string() }
+    }
+
+    /// What opens and closes the menu.
+    fn menu_key(self, key: &str) -> String {
+        match (self.pad, self.sony) {
+            (false, _) => key.to_string(),
+            (_, false) => "View + \u{2193}".to_string(),
+            (_, true) => "Create + \u{2193}".to_string(),
+        }
+    }
+
+    /// How the camera is moved.
+    const fn camera(self) -> &'static str {
+        if self.pad {
+            "Right stick turns and zooms.\nR3 shows the next part."
+        } else {
+            "Numpad 7/9 or [ ] turns, Home/End zooms.\nTab shows the next part, Insert the other side."
+        }
+    }
+}
+
+/// What the keys under the list work on.
+struct Keys<'a> {
+    names: Names,
+    icons: bool,
+    /// The first page of a section, or something was typed that can be erased.
+    is_first: bool,
+    typed: bool,
+    light: Option<&'a Entry>,
+    /// What there is to turn on the highlighted row, and whether what it shows is worn.
+    word: &'a str,
+    is_on: bool,
+    /// Whether there is something to take off, and a camera to move.
+    off: bool,
+    camera: bool,
+    /// The letters are there.
+    board: bool,
+}
+
+/// The keys under the list, in two lines.
+fn keys(k: &Keys<'_>) -> String {
+    let (n, mut first, mut second) = (k.names, Vec::new(), Vec::new());
+    let line = |keys: Vec<(String, &str)>| keys.into_iter().map(|(k, what)| format!("{k}\t{what}")).collect::<Vec<_>>().join("\t");
+    if k.board {
+        first.extend([(n.button("D"), "Letters"), (n.button("A"), "Type"), (n.button("B"), "Done")]);
+        second.extend([(n.button("X"), "Erase"), (n.button("Y"), "Space")]);
+        return [line(first), line(second)].join("\n");
+    }
+    let word = capital(k.word);
+    first.push((n.pick(if k.icons { "\u{2190} \u{2191} \u{2193} \u{2192}" } else { "\u{2191} \u{2193}" }, "D"), "Browse"));
+    if !word.is_empty() && !k.icons && !n.pad {
+        first.push(("\u{2190} \u{2192}".to_string(), &word));
+    }
+    let enter = k.light.map_or("", |e| match &e.act {
         Act::Nothing => "",
         Act::Open(_) => "Open",
-        Act::Piece(_) | Act::Ink(..) if is_on => "Take off",
+        Act::Piece(_) | Act::Ink(..) if k.is_on => "Take off",
         Act::Piece(_) | Act::Style(..) | Act::Outfit(_) | Act::LoadOutfit(..) => "Put it on",
         Act::Ink(..) => "Put them on",
         Act::TakeOff(_) => "Take off",
         Act::Become(_) => "Become",
         Act::Guise(..) => "Take it",
         Act::OwnLook(_) => "Give it back",
-        Act::Turn(_) | Act::Layering | Act::ClothesOf | Act::KeepClothes => "Change",
+        Act::Turn(_) => "Switch",
         Act::MenuKey(_) => "Use this key",
         Act::Tint => "Next color",
-        Act::BodyType | Act::GuiseLook(_) => "Next",
-        Act::Slide(_) | Act::FaceHeight => "Middle",
+        Act::BodyType | Act::GuiseLook(_) | Act::Look | Act::Size | Act::Sounds | Act::Buttons | Act::Layering | Act::ClothesOf | Act::KeepClothes => "Next",
+        Act::Slide(_) | Act::FaceHeight | Act::Glass => "Middle",
+        Act::Shoot => "Take them",
         _ => "Do it",
     });
     if !enter.is_empty() {
-        first.push(("Enter", enter));
+        first.push((n.pick("Enter", "A"), enter));
     }
-    first.push((
-        "Backspace",
-        if !open.search.is_empty() {
-            "Erase"
-        } else if is_first {
-            "Close"
-        } else {
-            "Back"
-        },
-    ));
-    let mut second = Vec::new();
-    if camera {
-        second.push(("Tab", "Next body part"));
+    let back = if k.typed && !n.pad {
+        "Erase"
+    } else if k.is_first {
+        "Close"
+    } else {
+        "Back"
+    };
+    first.push((n.pick("Backspace", "B"), back));
+    if !word.is_empty() && k.icons {
+        second.push((n.pick("Shift \u{2190} \u{2192}", "LT RT"), word.as_str()));
+    } else {
+        second.push((n.pick("Ctrl \u{2190} \u{2192}", "LB RB"), "Tabs"));
     }
-    if off {
-        second.push(("Delete", "Take off"));
+    if k.camera {
+        second.push(if n.pad { (n.button("R3"), "Next part") } else { ("Tab".to_string(), "Next body part") });
     }
-    if open.entries.len() > ROWS {
-        second.push(("PgUp PgDn", "Page"));
+    if k.off {
+        second.push((n.pick("Delete", "X"), "Take off"));
     }
-    let line = |keys: Vec<(&str, &str)>| keys.into_iter().map(|(k, what)| format!("{k}\t{what}")).collect::<Vec<_>>().join("\t");
-    [first, second].into_iter().filter(|l| !l.is_empty()).map(line).collect::<Vec<_>>().join("\n")
+    [line(first), line(second)].join("\n")
 }
 
 impl Handler {
@@ -269,11 +457,16 @@ impl Handler {
             fitting: Fitting::default(),
             checked: None,
             inputs: Inputs::default(),
+            board: None,
+            steps: 0,
             view: None,
             own_view: None,
             camera_at: 0,
             is_calm: false,
             calm_at: 0,
+            ready: None,
+            run: None,
+            is_away: false,
             work: Work::default(),
         }
     }
@@ -282,17 +475,24 @@ impl Handler {
 
     /// Makes a page and remembers it as open.
     fn page(&mut self, screen: Screen, title: &str) -> Page {
+        self.page_with(screen, title, String::new(), false)
+    }
+
+    /// The same with what was typed on it.
+    fn page_with(&mut self, screen: Screen, title: &str, search: String, seeks: bool) -> Page {
         let id = self.next_id;
         self.next_id += 1;
-        let entries = pages::entries(&self.app.wardrobe(), &self.now, &screen, "");
+        let entries = pages::entries(&self.app.wardrobe(), &self.now, &screen, &search);
         self.open.push(Open {
             id,
             screen,
             title: title.to_string(),
-            search: String::new(),
+            search,
             version: self.version,
             plain: self.now.plain,
+            icons: has_icons(&screen, &entries),
             entries,
+            seeks,
             top: 0,
         });
         self.made(self.open.len() - 1)
@@ -303,7 +503,7 @@ impl Handler {
         let o = &self.open[at];
         // VIper's menu shows the mod's name above the first page.
         let title = if at == 0 && o.screen == Screen::Tab(Tab::Wardrobe) { TITLE } else { &o.title };
-        let mut page = Page::new(o.id, title, o.entries.iter().map(Entry::row).collect());
+        let mut page = Page::new(o.id, title, self.rows_of(o));
         if pages::hint(&o.screen).is_some() {
             page.search = Some(o.search.clone());
         }
@@ -314,12 +514,98 @@ impl Handler {
         }
     }
 
+    /// The rows of a page for VIper; see [`BOARD_ROWS`].
+    fn rows_of(&self, o: &Open) -> Vec<Row> {
+        let mut rows: Vec<Row> = o.entries.iter().map(Entry::row).collect();
+        if self.board.is_some_and(|b| b.0 == o.id) && rows.len() < BOARD_ROWS {
+            rows.resize_with(BOARD_ROWS, || Row::action(""));
+        }
+        rows
+    }
+
     /// Goes to the first page of a section.
     fn show_tab(&mut self, menu: &mut Menu, tab: Tab) {
-        let Some(page) = menu.page_mut() else { return };
         self.open.clear();
-        *page = self.page(Screen::Tab(tab), tab.name());
+        self.board = None;
+        let mut page = self.page(Screen::Tab(tab), tab.name());
         page.select(self.rows[tab as usize]);
+        menu.open(page);
+    }
+
+    /// Opens the search: a page of its own, so that going back leads to where the player was. With a controller, its
+    /// letters come along.
+    fn seek(&mut self, menu: &mut Menu) {
+        let Some(open) = self.open.last().filter(|o| !o.plain && !matches!(o.screen, Screen::Failed(_))) else { return };
+        let is_here = open.seeks || !open.search.is_empty() || matches!(open.screen, Screen::Rename(_));
+        if !is_here {
+            let screen = if pages::hint(&open.screen).is_some() { open.screen } else { Screen::Tab(Tab::Wardrobe) };
+            let page = self.page_with(screen, "Search", String::new(), true);
+            menu.push(page);
+        }
+        let has_pad = self.inputs.device() != Device::Keyboard;
+        if has_pad {
+            self.board = self.open.last().map(|o| (o.id, FIRST_LETTER));
+            self.version += 1;
+        }
+        if has_pad || !is_here {
+            self.sound(Sound::Enter);
+        }
+    }
+
+    /// Puts the letters away because the player went back from them. What they typed stays, to go through what it
+    /// found; VIper has closed the page, so it is made again.
+    fn end_typing(&mut self, menu: &mut Menu, page: u32) {
+        self.board = None;
+        let Some(o) = self.open.iter().find(|o| o.id == page).filter(|o| !o.search.is_empty()) else { return };
+        let (screen, title, text, seeks) = (o.screen, o.title.clone(), o.search.clone(), o.seeks);
+        self.open.retain(|o| o.id < page);
+        let page = self.page_with(screen, &title, text, seeks);
+        menu.push(page);
+        self.sound(Sound::Back);
+    }
+
+    /// Types the chosen letter, as if there were a keyboard.
+    fn type_letter(&mut self, g: &Game<'_>, menu: &mut Menu, at: usize) {
+        let input = match letter(at) {
+            '<' => Input::Erase,
+            '_' => Input::Char(' '),
+            // A name begins with a capital letter, and so do its other words.
+            c if !matches!(self.open.last(), Some(Open { screen: Screen::Rename(_), search, .. }) if search.is_empty() || search.ends_with(' ')) => {
+                Input::Char(c.to_ascii_lowercase())
+            }
+            c => Input::Char(c),
+        };
+        // With nothing left to erase it would go back.
+        let is_empty = self.open.last().is_none_or(|o| o.search.is_empty());
+        let event = if input == Input::Erase && is_empty { None } else { menu.input(input) };
+        self.sound(match (&event, input) {
+            (None, _) => Sound::No,
+            (_, Input::Erase) => Sound::Back,
+            _ => Sound::Turn,
+        });
+        if let Some(event) = event {
+            self.searched(menu, event);
+        }
+        self.refresh(menu);
+        self.follow(g, menu);
+    }
+
+    /// Something was typed or erased.
+    fn searched(&mut self, menu: &mut Menu, event: Event) {
+        let Event::Search { page, text } = event else { return };
+        self.forget_left(page);
+        let Some(o) = self.open.last_mut() else { return };
+        // `/` opens the search, and a letter with Ctrl is no letter: neither is what the player looks for.
+        if text == "/" || text.len() > o.search.len() && self.inputs.is_with_ctrl() {
+            if let Some(p) = menu.page_mut() {
+                p.search = Some(o.search.clone());
+                p.select(self.light.as_ref().filter(|l| l.page == page).map_or(0, |l| l.row));
+            }
+            return;
+        }
+        o.search = text;
+        o.top = 0;
+        self.version += 1;
     }
 
     /// Looks at what the rows depend on.
@@ -330,6 +616,8 @@ impl Handler {
         let (model, kept) = (people::model_now(g), keeper.kept());
         let lead = people.lead(g, kept);
         let person = self.open.last().and_then(|o| if let Screen::Person(who) = o.screen { Some(who) } else { None });
+        // Asked once, and before the rest: what an expression borrows it keeps until its statement ends.
+        let plain = app.panel().is_broken();
         let now = Now {
             worn: dresser.worn(g),
             female: dress::is_female(g),
@@ -344,7 +632,8 @@ impl Handler {
             outfits: people.outfits(g),
             remembers: !keeper.is_empty() || lead.is_some_and(|l| app.guise().is_worn(l)),
             adds: dresser.is_adding(),
-            plain: app.panel().is_broken(),
+            plain,
+            photos: app.settings().pictures && !plain && !app.photos().is_broken(),
             recent: keeper.recent(),
             saved: Vec::new(),
             body: Some(app.body().seen(g)),
@@ -372,14 +661,24 @@ impl Handler {
         let before = self.open.len();
         self.open.retain(|o| o.id <= page);
         if self.open.len() < before {
+            self.board = self.board.filter(|b| b.0 <= page);
             self.sound(Sound::Back);
         }
     }
 
     fn sound(&self, sound: Sound) {
-        if self.app.settings().sounds {
-            sounds::play(sound);
-        }
+        sounds::play(self.app.settings().sounds, sound);
+    }
+
+    /// The sound of a step.
+    fn step(&mut self) {
+        self.steps += 1;
+        self.sound(Sound::step(self.steps));
+    }
+
+    /// How the buttons are called now.
+    fn names(&self) -> Names {
+        Names::of(self.now.settings.buttons, self.inputs.device())
     }
 
     /// What the highlighted row sounds like when it is chosen.
@@ -389,8 +688,8 @@ impl Handler {
             Act::Nothing => return None,
             Act::Open(_) | Act::Retry => Sound::Enter,
             Act::Piece(_) | Act::Ink(..) if self.pick(&w).is_some_and(|p| self.is_worn(&w, p)) => Sound::Off,
-            Act::TakeOff(_) | Act::DropOutfit(_) | Act::PutBack | Act::Forget | Act::OwnLook(_) | Act::OwnBody | Act::Slide(_) => Sound::Off,
-            Act::Turn(_) | Act::Tint | Act::ClothesOf | Act::Layering | Act::KeepClothes | Act::BodyType | Act::GuiseLook(_) => Sound::Turn,
+            Act::TakeOff(_) | Act::DropOutfit(_) | Act::PutBack | Act::Forget | Act::OwnLook(_) | Act::OwnBody | Act::Slide(_) | Act::Glass | Act::DropPictures => Sound::Off,
+            Act::Turn(_) | Act::Look | Act::Size | Act::Sounds | Act::Buttons | Act::Tint | Act::ClothesOf | Act::Layering | Act::KeepClothes | Act::BodyType | Act::GuiseLook(_) => Sound::Turn,
             _ => Sound::On,
         })
     }
@@ -403,14 +702,16 @@ impl Handler {
         }
         open.entries = pages::entries(&self.app.wardrobe(), &self.now, &open.screen, &open.search);
         open.version = self.version;
-        if open.plain == self.now.plain {
-            page.set_rows(open.entries.iter().map(Entry::row).collect::<Vec<Row>>());
-            return;
-        }
-        // The mod's own screen is gone: from now on VIper draws the page.
+        open.icons = has_icons(&open.screen, &open.entries);
+        let (row, was_plain) = (page.selected().min(open.entries.len().saturating_sub(1)), open.plain);
         open.plain = self.now.plain;
-        let row = page.selected();
-        *page = self.made(self.open.len() - 1);
+        let open = &self.open[self.open.len() - 1];
+        if was_plain == open.plain {
+            page.set_rows(self.rows_of(open));
+        } else {
+            // The mod's own screen is gone: from now on VIper draws the page.
+            *page = self.made(self.open.len() - 1);
+        }
         page.select(row);
     }
 
@@ -423,14 +724,21 @@ impl Handler {
 
     /// Follows the highlighted row.
     fn follow(&mut self, g: &Game<'_>, menu: &Menu) {
+        let depth = self.open.len().saturating_sub(1);
         let (Some(page), Some(open)) = (menu.page(), self.open.last_mut()) else { return };
         let row = page.selected();
         let Some(e) = open.entries.get(row) else {
             self.light = None;
             return;
         };
-        open.top = window(open.top, row, open.entries.len());
-        if let (Screen::Tab(tab), true) = (open.screen, open.search.is_empty()) {
+        open.top = if open.icons {
+            // One screen after the other, as on a phone.
+            let cells = cells(self.board.is_some());
+            row / cells * cells
+        } else {
+            window(open.top, row, open.entries.len(), ROWS)
+        };
+        if let (Screen::Tab(tab), 0) = (open.screen, depth) {
             self.rows[tab as usize] = row;
         }
         let before = self.light.as_ref();
@@ -463,8 +771,46 @@ impl Handler {
         });
         self.light = Some(Light { page: page.id, row, act: e.act.clone(), looks, word, look, since: g.now_ms() });
         self.fitting.rest = None;
-        if has_moved {
-            self.sound(Sound::Tick);
+        if has_moved && self.run.is_none() && self.board.is_none() {
+            self.step();
+        }
+    }
+
+    /// Chooses the row the player went to; VIper's menu is already somewhere else.
+    fn select(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
+        if let Some(p) = menu.page_mut() {
+            p.select(row);
+        }
+        self.follow(g, menu);
+    }
+
+    /// The row the player was on, if it is still that page.
+    fn row_on(&self, page: u32) -> Option<usize> {
+        self.light.as_ref().filter(|l| l.page == page).map(|l| l.row)
+    }
+
+    /// VIper's menu went to `row`.
+    fn went(&mut self, g: &Game<'_>, menu: &mut Menu, page: u32, row: usize) {
+        let Some(from) = self.row_on(page) else { return };
+        let Some(open) = self.open.last().filter(|o| o.id == page) else { return };
+        let (count, icons, paging) = (open.entries.len(), open.icons, self.inputs.is_paging());
+        let to = if self.board.is_some() {
+            self.on_letters(way(from, row, count.max(BOARD_ROWS), paging));
+            from
+        } else if icons {
+            moved(from, way(from, row, count, paging), count, CELLS)
+        } else {
+            paged(from, row, count, ROWS)
+        };
+        self.select(g, menu, to);
+    }
+
+    /// Goes to another letter.
+    fn on_letters(&mut self, way: Way) {
+        let Some((_, at)) = &mut self.board else { return };
+        let to = on_board(*at, way);
+        if core::mem::replace(at, to) != to {
+            self.step();
         }
     }
 
@@ -523,8 +869,36 @@ impl Handler {
             light.look = (light.look + if right { 1 } else { n - 1 }) % n;
             light.since = g.now_ms();
             self.fitting.rest = None;
-            self.sound(Sound::Turn);
         }
+    }
+
+    /// Turns what the highlighted row has more or less of, or several of.
+    fn turned(&mut self, g: &Game<'_>, right: bool) {
+        let Some((act, looks)) = self.light.as_ref().map(|l| (l.act.clone(), l.looks.len())) else { return };
+        let mut answer = Ok(());
+        match act {
+            Act::Tint => self.turn_tint(right),
+            Act::Slide(i) => self.app.body().turn(g, i, right),
+            Act::BodyType => self.app.body().next_type(g, right),
+            Act::FaceHeight => self.app.guise().raise(g, Some(right)),
+            Act::GuiseLook(who) => self.app.guise().turn(who, right),
+            Act::Turn(which) if self.now.settings.is_on(which) == right => return,
+            Act::Turn(which) => answer = self.switch(g, which, right),
+            _ if !side_word(&act).is_empty() => answer = self.choose(g, &act, right),
+            _ if looks > 1 => self.turn_look(g, right),
+            _ => return,
+        }
+        match (&answer, act) {
+            (Err(why), _) => {
+                dress::tell(g, why);
+                self.sound(Sound::No);
+            }
+            (_, Act::Slide(_) | Act::FaceHeight | Act::Glass) => self.step(),
+            _ => self.sound(Sound::Turn),
+        }
+        self.look(g);
+        // A switch turns by itself, even if that didn't work.
+        self.version += 1;
     }
 
     /// Shows the list on the screen in the next color, or the one before.
@@ -539,7 +913,154 @@ impl Handler {
         self.version += 1;
     }
 
+    // --- Photos ---------------------------------------------------------------------------------
+
+    /// What a photo of the highlighted row would be of, and the clothes on it.
+    fn subject(&self, w: &Wardrobe) -> Option<(Key, Vec<Item>)> {
+        Some(match self.pick(w)? {
+            Pick::Piece(i) => {
+                w.find(i.hash)?.place?;
+                (Key::of(i), Vec::from([i]))
+            }
+            Pick::Outfit(n) => w.outfits.get(n as usize).map(|o| (Key::of_outfit(o.hash), o.items.clone()))?,
+            Pick::Saved(n, Part::All) => self.saved(n).map(|o| (Key::of_items(&o.items), o.items))?,
+            _ => return None,
+        })
+    }
+
+    /// The photos that suit a row, the best one first: of what is worn of the piece, of its own styles, and of
+    /// its other colors.
+    fn keys_of(&self, w: &Wardrobe, e: &Entry) -> Vec<Key> {
+        match e.act {
+            Act::Piece(i) => {
+                let looks = w.looks(i, self.now.limit());
+                let item = |l: &Look| w.pieces.get(l.0 as usize).map(|p| Item { hash: p.hash, variant: l.1 });
+                let rank = |l: &Look| match item(l) {
+                    Some(it) if self.now.worn.items.contains(&it) => 0,
+                    _ if l.0 == i => 1,
+                    _ => 2,
+                };
+                (0..3).flat_map(|r| looks.iter().filter(move |l| rank(l) == r)).filter_map(item).map(Key::of).collect()
+            }
+            Act::Outfit(n) => w.outfits.get(n as usize).map(|o| Key::of_outfit(o.hash)).into_iter().collect(),
+            Act::Open(Screen::SavedOne(n)) => self.saved(n).map(|o| Key::of_items(&o.items)).into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether a row of the page on the screen could have a photo and has none.
+    fn lacks_photo(&self, w: &Wardrobe, row: usize) -> bool {
+        let Some(e) = self.open.last().and_then(|o| o.entries.get(row)) else { return false };
+        let keys = self.keys_of(w, e);
+        !keys.is_empty() && !keys.iter().any(|k| self.app.photos().has(*k))
+    }
+
+    /// Where the movie finds the photo of a row. The highlighted one shows the look that is chosen.
+    fn photo_of(&self, g: &Game<'_>, w: &Wardrobe, e: &Entry, is_lit: bool) -> String {
+        let photos = self.app.photos();
+        let lit = if is_lit { self.subject(w).map(|s| s.0).filter(|k| photos.has(*k)) } else { None };
+        let key = lit.or_else(|| self.keys_of(w, e).into_iter().find(|k| photos.has(*k)));
+        key.and_then(|k| photos.path(g, k)).unwrap_or_default()
+    }
+
+    /// How far the character is with what the highlighted row shows.
+    fn pose(&self, g: &Game<'_>, w: &Wardrobe) -> Pose {
+        let (Some((key, items)), Some(pick)) = (self.subject(w), self.pick(w)) else { return Pose::Hopeless };
+        let dresser = self.app.dresser();
+        let is_on = match dresser.trial() {
+            Some((p, Phase::Misfit(_))) if p == pick => return Pose::Hopeless,
+            Some((p, phase)) => p == pick && phase == Phase::On,
+            None => self.is_worn(w, pick),
+        };
+        if self.fitting.why(pick).is_some() {
+            return Pose::Hopeless;
+        }
+        if !is_on || !dresser.is_settled() {
+            return Pose::Coming;
+        }
+        let drawn = g.player().map(|p| fast::drawn(&p)).unwrap_or_default();
+        let is_seen = |i: &Item| !dress::must_show(w, i.hash) || drawn.contains(&i.hash) || catalog::shape(i.hash, i.variant).is_none();
+        if items.iter().all(is_seen) { Pose::There(key) } else { Pose::Coming }
+    }
+
+    /// Takes a photo of what the highlighted row shows as soon as it can be seen, and goes on to the next row
+    /// if the player wants all of a list.
+    fn snap(&mut self, g: &Game<'_>, menu: &mut Menu, w: &Wardrobe) {
+        let (app, now) = (self.app.clone(), g.now_ms());
+        let photos = app.photos();
+        if let Some(why) = photos.complaint() {
+            self.run = None;
+            dress::tell(g, why);
+        }
+        if !self.now.photos {
+            (self.ready, self.run) = (None, None);
+            return;
+        }
+        let is_free = self.is_calm && self.now.coming.is_none() && self.now.guise.coming.is_none();
+        let pose = if is_free { self.pose(g, w) } else { Pose::Away };
+        let key = if let Pose::There(key) = pose { Some(key) } else { None };
+        if let Some(taken) = photos.taken(g, key) {
+            self.is_away = taken == Taken::Away;
+        }
+        let view = self.view.filter(|v| self.own_view.is_none() && self.entry().is_some_and(|e| e.view == *v));
+        let ready = key.filter(|k| view.is_some() && !photos.has(*k) && app.studio().is_still());
+        match (self.ready, ready, view) {
+            (Some((was, since)), Some(key), Some(view)) if was == key => {
+                if now >= since + photos::wait_of(&view) {
+                    photos.shoot(g, key, photos::part_of(&view));
+                }
+            }
+            _ => self.ready = ready.map(|k| (k, now)),
+        }
+        let Some(mut run) = self.run.take() else { return };
+        let Some(open) = self.open.last().filter(|o| o.id == run.page()) else { return };
+        let pose = if self.is_away { Pose::Away } else { pose };
+        match run.step(now, pose, open.entries.len(), |row| self.lacks_photo(w, row)) {
+            Next::Stay => self.run = Some(run),
+            Next::Go(row) => {
+                if let Some(page) = menu.page_mut() {
+                    page.select(row);
+                    self.run = Some(run);
+                }
+            }
+            Next::Done => dress::tell(g, &run.report()),
+        }
+    }
+
+    /// The player pressed something while the photos of a list are taken: that ends it.
+    fn stop_run(&mut self, g: &Game<'_>) -> bool {
+        let Some(run) = self.run.take() else { return false };
+        dress::tell(g, &run.report());
+        true
+    }
+
     // --- What a row does ------------------------------------------------------------------------
+
+    /// The next choice of a setting, or the one before.
+    fn choose(&self, g: &Game<'_>, act: &Act, right: bool) -> Answer {
+        self.app.change_settings(g, |s| match act {
+            Act::Look => s.theme = settings::turn(&Theme::ALL, s.theme, right),
+            Act::Size => s.size = settings::turn(&Size::ALL, s.size, right),
+            Act::Glass => s.glass = settings::glass_turned(s.glass, right),
+            Act::Sounds => s.sounds = settings::turn(&Set::ALL, s.sounds, right),
+            Act::Buttons => s.buttons = settings::turn(&Buttons::ALL, s.buttons, right),
+            Act::ClothesOf => s.clothes_of = settings::turn(&settings::CLOTHES_OF, s.clothes_of, right),
+            Act::Layering => s.layering = settings::turn(&Mode::ALL, s.layering, right),
+            Act::KeepClothes => s.keep_clothes = settings::turn(&Keep::ALL, s.keep_clothes, right),
+            _ => {}
+        })
+    }
+
+    fn switch(&self, g: &Game<'_>, which: Switch, on: bool) -> Answer {
+        self.app.change_settings(g, |s| s.set(which, on))?;
+        match which {
+            Switch::SmoothCamera if !on => smooth::remove(),
+            Switch::SmoothCamera if !self.app.smooth_camera(g) => return Err(NOT_SMOOTH.to_string()),
+            Switch::KeepCharacter => self.app.keeper().set_keeping(g, on, &self.app.people()),
+            _ => {}
+        }
+        Ok(())
+    }
 
     fn act(&mut self, g: &Game<'_>, menu: &mut Menu, act: Act) -> Answer {
         let w = self.app.wardrobe();
@@ -603,19 +1124,28 @@ impl Handler {
             Act::OwnLook(what) => self.app.guise().give_back(g, &w, &dresser, what)?,
             Act::Yourself => keeper.yourself(g, &people, &dresser)?,
             Act::NextOutfit => people.next_outfit(g, &dresser)?,
-            Act::Turn(which) => {
-                let on = !self.now.settings.is_on(which);
-                self.app.change_settings(g, |s| s.set(which, on))?;
-                match which {
-                    Switch::SmoothCamera if !on => smooth::remove(),
-                    Switch::SmoothCamera if !self.app.smooth_camera(g) => return Err(NOT_SMOOTH.to_string()),
-                    Switch::KeepCharacter => keeper.set_keeping(g, on, &people),
-                    Switch::SmoothCamera | Switch::LivePreview | Switch::Camera | Switch::CarryClothes | Switch::OnlyMyFit | Switch::ShowTeeth | Switch::Sounds => {}
-                }
-            }
+            Act::Turn(which) => self.switch(g, which, !self.now.settings.is_on(which))?,
+            Act::Glass => self.app.change_settings(g, |s| s.glass = 0)?,
+            Act::Look | Act::Size | Act::Sounds | Act::Buttons | Act::ClothesOf | Act::Layering | Act::KeepClothes => self.choose(g, &act, true)?,
             Act::Tint => self.turn_tint(true),
-            Act::ClothesOf => self.app.change_settings(g, |s| s.clothes_of = settings::turn(&settings::CLOTHES_OF, s.clothes_of, true))?,
-            Act::Layering => self.app.change_settings(g, |s| s.layering = settings::turn(&Mode::ALL, s.layering, true))?,
+            Act::Shoot => {
+                if !(self.now.settings.live_preview && self.now.settings.camera) {
+                    return Err("turn on \"Try on while scrolling\" and \"Camera shows the body part\" in the settings first".to_string());
+                }
+                let (Some(open), Some(page)) = (self.open.last(), menu.page_mut()) else { return Ok(()) };
+                let Some(run) = Run::new(open.id, g.now_ms(), open.entries.len(), |row| self.lacks_photo(&w, row)) else {
+                    dress::tell(g, "everything here has its picture");
+                    return Ok(());
+                };
+                page.select(run.row());
+                self.run = Some(run);
+                // The camera goes back to where every photo of a kind is taken from.
+                (self.view, self.own_view) = (None, None);
+            }
+            Act::DropPictures => {
+                self.app.photos().drop_all(g);
+                dress::tell(g, "the old pictures are gone; new ones come while you scroll");
+            }
             Act::MenuKey(key) => {
                 hotkey::choose(g, key)?;
                 self.app.set_key(key);
@@ -623,7 +1153,6 @@ impl Handler {
                 self.version += 1;
                 dress::tell(g, &format!("{key} opens this menu now"));
             }
-            Act::KeepClothes => self.app.change_settings(g, |s| s.keep_clothes = settings::turn(&Keep::ALL, s.keep_clothes, true))?,
             Act::KeepNow => {
                 dresser.end_trial(g);
                 if !dresser.adopt(g) {
@@ -908,6 +1437,10 @@ impl Handler {
             },
             _ => return Card::default(),
         };
+        if self.now.photos {
+            let photos = self.app.photos();
+            card.photo = self.subject(w).and_then(|s| photos.path(g, s.0)).unwrap_or_default();
+        }
         let phase = self.app.dresser().trial().filter(|t| t.0 == pick).map(|t| t.1);
         let is_loading = matches!(pick, Pick::Piece(i) if self.now.worn.loading.contains(&i));
         let refused = self.fitting.why(pick).map(sentence);
@@ -931,17 +1464,19 @@ impl Handler {
 
     /// Everything the mod's own screen shows.
     fn shown(&mut self, g: &Game<'_>, w: &Wardrobe) -> Shown {
-        let card = self.card(g, w);
+        let (card, names, settings) = (self.card(g, w), self.names(), self.now.settings);
         let film = self.view.filter(|_| self.app.studio().is_on());
         let (Some(open), Some(first)) = (self.open.last(), self.open.first()) else { return Shown::default() };
         let row = self.light.as_ref().map_or(0, |l| l.row);
         let word = self.light.as_ref().map_or("", |l| l.word);
         let is_on = self.pick(w).is_some_and(|p| self.is_worn(w, p));
+        let run = self.run.as_ref().map(Run::text);
         let line = |(i, e): (usize, &Entry)| {
             // A brand writes its name its own way.
             let label = if let Act::Open(Screen::Brand(_)) = e.act { e.icon.key() } else { e.label.clone() };
-            let mut l = Line { kind: e.kind, icon: e.icon, label, detail: e.detail.clone(), mark: e.mark };
-            if i == row && card.of > 1 {
+            let photo = if self.now.photos && open.icons { self.photo_of(g, w, e, i == row) } else { String::new() };
+            let mut l = Line { kind: e.kind, icon: e.icon, label, detail: e.detail.clone(), mark: e.mark, photo };
+            if i == row && card.of > 1 && !open.icons {
                 l.kind = Kind::Choice;
                 if !is_on {
                     l.detail = format!("{word} {} of {}", card.at, card.of);
@@ -955,9 +1490,18 @@ impl Handler {
             (Some(Act::Piece(_)), Some((p, _))) if p.place.is_some() => pages::about(&self.now, p, ""),
             _ => light.map(|e| e.about.clone()).unwrap_or_default(),
         };
+        // An icon has only its name beside it; what a row says at its end comes first here.
+        let about = match light.filter(|_| open.icons) {
+            Some(_) if card.of > 1 => joined(&format!("{} {} of {}", capital(word), card.at, card.of), &about),
+            Some(e) if e.mark == Mark::None || matches!(e.mark, Mark::Number(_)) => joined(&e.detail, &about),
+            _ => about,
+        };
         let titles: Vec<&str> = self.open.iter().map(|o| o.title.as_str()).collect();
         let count = format!("{} / {}", crate::names::count(row + 1), crate::names::count(open.entries.len()));
-        let how = "Numpad 7/9 or right stick turns, Home/End zooms.\nTab shows the next part, Insert the other side.";
+        let board = self.board.map(|b| b.1);
+        // With letters there, or in a search that was opened, the field shows that it waits for some.
+        let is_waiting = open.search.is_empty() && (open.seeks || board.is_some());
+        let hint = pages::hint(&open.screen);
         Shown {
             head: Head {
                 tab: match first.screen {
@@ -966,22 +1510,36 @@ impl Handler {
                 },
                 path: path(&titles, PATH_LETTERS.saturating_sub(count.len())),
                 count,
-                search: open.search.clone(),
-                hint: pages::hint(&open.screen).unwrap_or("").to_string(),
+                search: if is_waiting { " ".to_string() } else { open.search.clone() },
+                hint: hint.map_or_else(String::new, |h| if is_waiting || board.is_some() { h.to_string() } else { format!("{h}\t{}", names.pick("/", "Y")) }),
             },
             list: List {
-                lines: open.entries.iter().enumerate().skip(open.top).take(ROWS).map(line).collect(),
+                lines: open.entries.iter().enumerate().skip(open.top).take(if open.icons { cells(board.is_some()) } else { ROWS }).map(line).collect(),
+                icons: open.icons,
                 selected: row.saturating_sub(open.top),
                 top: open.top,
                 count: open.entries.len(),
                 page: open.id,
             },
-            about: notice::text(g.now_ms()).map_or(about, |said| clip(&said, pages::TEXT_MAX)),
-            keys: keys(open, self.open.len() == 1, light, word, is_on, !self.worn_here(w).is_empty(), film.is_some()),
+            about: run.or_else(|| notice::text(g.now_ms()).map(|said| clip(&said, pages::TEXT_MAX))).unwrap_or(about),
+            keys: keys(&Keys {
+                names,
+                icons: open.icons,
+                is_first: self.open.len() == 1,
+                typed: !open.search.is_empty(),
+                light,
+                word,
+                is_on,
+                off: !self.worn_here(w).is_empty(),
+                camera: film.is_some(),
+                board: board.is_some(),
+            }),
             card,
             view: film.map_or("", |v| v.name).to_string(),
-            how: how.to_string(),
-            key: self.now.key.clone(),
+            how: names.camera().to_string(),
+            key: names.menu_key(&self.now.key),
+            look: panel::Look { clear: settings.theme == Theme::Clear, moving: settings.moving_light, size: settings.size, glass: settings.glass },
+            board,
         }
     }
 
@@ -992,9 +1550,11 @@ impl Handler {
             self.sound(Sound::Close);
         }
         self.open.clear();
+        self.board = None;
         self.light = None;
         self.view = None;
         self.own_view = None;
+        (self.ready, self.run) = (None, None);
         self.checked = None;
         self.app.dresser().end_trial(g);
         self.app.mouth().close(g);
@@ -1026,6 +1586,7 @@ impl Handler {
 impl MenuHandler for Handler {
     fn open(&mut self, g: &Game<'_>) -> Result<Page> {
         self.open.clear();
+        self.board = None;
         self.light = None;
         self.inputs.reset();
         (self.camera_at, self.calm_at) = (0, 0);
@@ -1043,7 +1604,17 @@ impl MenuHandler for Handler {
     }
 
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
+        if self.stop_run(g) && matches!(event, Event::Selected { .. } | Event::Toggled { .. } | Event::Side { .. }) {
+            // The key was only to stop it.
+            return Ok(());
+        }
         match event {
+            Event::Selected { page, .. } | Event::Toggled { page, .. } if self.board.is_some_and(|b| b.0 == page) => {
+                self.forget_left(page);
+                if let Some((_, at)) = self.board {
+                    self.type_letter(g, menu, at);
+                }
+            }
             Event::Selected { page, row } | Event::Toggled { page, row, .. } => {
                 self.forget_left(page);
                 self.follow(g, menu);
@@ -1061,56 +1632,25 @@ impl MenuHandler for Handler {
                 // A switch turns by itself, even if that didn't work.
                 self.version += 1;
             }
-            Event::Search { page, text } => {
-                self.forget_left(page);
-                if let Some(o) = self.open.last_mut() {
-                    o.search = text;
-                    o.top = 0;
-                }
-                self.version += 1;
-            }
-            Event::Moved { page, .. } if self.inputs.steering() || self.inputs.typing() => {
-                if let (Some(p), Some(light)) = (menu.page_mut(), self.light.as_ref().filter(|l| l.page == page)) {
-                    p.select(light.row);
+            Event::Search { .. } => self.searched(menu, event),
+            Event::Moved { page, .. } if self.inputs.steering() || self.inputs.typing() || self.inputs.is_fronting() => {
+                if let Some(row) = self.row_on(page) {
+                    self.select(g, menu, row);
                 }
             }
+            Event::Moved { page, row } => self.went(g, menu, page, row),
             Event::Side { page, right } if !self.inputs.steering() && !self.inputs.typing() => {
                 self.forget_left(page);
                 self.follow(g, menu);
-                match (self.light.as_ref(), self.open.last().map(|o| o.screen)) {
-                    (Some(l), _) if l.act == Act::Tint => {
-                        self.turn_tint(right);
-                        self.sound(Sound::Turn);
-                    }
-                    (Some(l), _) if matches!(l.act, Act::Slide(_) | Act::BodyType) => {
-                        let body = self.app.body();
-                        match l.act {
-                            Act::Slide(i) => body.turn(g, i, right),
-                            _ => body.next_type(g, right),
-                        }
-                        self.sound(Sound::Tick);
-                        self.look(g);
-                    }
-                    (Some(l), _) if l.act == Act::FaceHeight => {
-                        self.app.guise().raise(g, Some(right));
-                        self.sound(Sound::Tick);
-                        self.look(g);
-                    }
-                    (Some(l), _) if matches!(l.act, Act::GuiseLook(_)) => {
-                        if let Act::GuiseLook(who) = l.act {
-                            self.app.guise().turn(who, right);
-                        }
-                        self.sound(Sound::Turn);
-                        self.look(g);
-                    }
-                    (Some(l), _) if l.looks.len() > 1 => self.turn_look(g, right),
-                    (_, Some(Screen::Tab(tab))) => {
-                        self.show_tab(menu, settings::turn(&Tab::ALL, tab, right));
-                        self.sound(Sound::Tab);
-                    }
-                    _ => {}
+                let way = if right { Way::Right } else { Way::Left };
+                let icons = self.open.last().filter(|o| o.icons).map(|o| o.entries.len());
+                match (icons, self.row_on(page)) {
+                    _ if self.board.is_some() => self.on_letters(way),
+                    (Some(count), Some(row)) if !self.inputs.is_shifted() => self.select(g, menu, moved(row, way, count, CELLS)),
+                    _ => self.turned(g, right),
                 }
             }
+            Event::Left { page } if self.board.is_some_and(|b| b.0 == page) => self.end_typing(menu, page),
             Event::Closed => self.leave(g),
             _ => {}
         }
@@ -1150,6 +1690,39 @@ impl Handler {
         }
     }
 
+    /// What the keys and buttons do that VIper's menu doesn't know.
+    fn pressed(&mut self, g: &Game<'_>, menu: &mut Menu, moves: &mut Moves) {
+        if self.now.plain {
+            return;
+        }
+        let is = |button| moves.pad & button != 0;
+        let (erase, space, next) = (is(BUTTON_X), is(BUTTON_Y), is(BUTTON_R3));
+        moves.next |= next;
+        if self.board.is_some() {
+            if self.inputs.device() == Device::Keyboard {
+                // The letters come from there now.
+                self.board = None;
+                self.version += 1;
+            } else if erase || space {
+                self.type_letter(g, menu, if erase { ERASE } else { SPACE });
+            }
+            return;
+        }
+        moves.take_off |= erase;
+        if moves.slash || moves.find || space {
+            self.seek(menu);
+        } else if let (Some(Screen::Tab(tab)), true) = (self.open.first().map(|o| o.screen), moves.tab != 0) {
+            self.show_tab(menu, settings::turn(&Tab::ALL, tab, moves.tab > 0));
+            self.sound(Sound::Tab);
+        } else if moves.side != 0 {
+            self.turned(g, moves.side > 0);
+        } else {
+            return;
+        }
+        self.refresh(menu);
+        self.follow(g, menu);
+    }
+
     /// Everything a tick does.
     fn all(&mut self, g: &Game<'_>, menu: &mut Menu) {
         let Some(page) = menu.page().map(|p| p.id) else { return };
@@ -1166,7 +1739,11 @@ impl Handler {
         #[cfg(feature = "watch")]
         self.asked(g, menu);
         let w = self.app.wardrobe();
-        let moves = g.time("keys", || self.inputs.read(g));
+        let mut moves = g.time("keys", || self.inputs.read(g));
+        if moves != Moves::default() && self.stop_run(g) {
+            moves = Moves::default();
+        }
+        self.pressed(g, menu, &mut moves);
         if moves.take_off {
             if let Err(why) = self.take_off(g, &self.to_take_off(&w)) {
                 dress::tell(g, &why);
@@ -1185,10 +1762,20 @@ impl Handler {
             && self.now.coming.is_none()
             && self.entry().is_some_and(|e| e.view.name == views::MOUTH.name);
         g.time("mouth", || self.app.mouth().tick(g, is_at_grills));
+        g.time("photos", || self.snap(g, menu, &w));
         if !self.now.plain {
             let shown = g.time("text", || self.shown(g, &w));
             g.time("screen", || self.app.panel().draw(g, &shown));
         }
+    }
+}
+
+/// Two parts of a text, if there are two.
+fn joined(a: &str, b: &str) -> String {
+    match (a.is_empty(), b.is_empty()) {
+        (true, _) => b.to_string(),
+        (_, true) => a.to_string(),
+        _ => clip(&format!("{a} \u{2022} {b}"), pages::TEXT_MAX),
     }
 }
 
@@ -1241,16 +1828,105 @@ mod tests {
 
     #[test]
     fn the_highlighted_row_is_always_on_the_screen() {
-        for count in [0, 1, 5, ROWS, ROWS + 1, 40] {
+        const FEW: usize = 6;
+        for (count, n) in [0, 1, 5, ROWS, ROWS + 1, 40].into_iter().flat_map(|count| [(count, ROWS), (count, FEW)]) {
             let mut top = 0;
             let rows = (0..count).chain((0..count).rev()).chain([count.saturating_sub(1), 0]);
             for row in rows {
-                top = window(top, row, count);
-                assert!(top <= row && row < top + ROWS, "{row} of {count} from {top}");
-                assert!(top + ROWS <= count || top == 0, "no empty rows");
+                top = window(top, row, count, n);
+                assert!(top <= row && row < top + n, "{row} of {count} from {top}");
+                assert!(top + n <= count || top == 0, "no empty rows");
                 assert!(row == 0 || top < row, "the one above is there");
-                assert!(row + 1 >= count || row + 1 < top + ROWS, "the one below is there");
+                assert!(row + 1 >= count || row + 1 < top + n, "the one below is there");
             }
+        }
+    }
+
+    /// Where VIper's menu goes from a row with these keys, as in its `Menu::input`.
+    fn viper(from: usize, way: Way, count: usize) -> usize {
+        match way {
+            Way::Up => (from + count - 1) % count,
+            Way::Down => (from + 1) % count,
+            Way::PageUp => from.saturating_sub(10),
+            _ => (from + 10).min(count - 1),
+        }
+    }
+
+    #[test]
+    fn the_page_keys_leave_no_row_out() {
+        const FEW: usize = 8;
+        let down = |from: usize, count: usize| paged(from, viper(from, Way::PageDown, count), count, FEW);
+        let up = |from: usize, count: usize| paged(from, viper(from, Way::PageUp, count), count, FEW);
+        assert_eq!((down(0, 40), down(8, 40), down(29, 40), down(30, 40), down(31, 40), down(39, 40)), (8, 16, 37, 38, 39, 39));
+        assert_eq!((up(39, 40), up(10, 40), up(9, 40), up(8, 40), up(3, 40), up(0, 40)), (31, 2, 1, 0, 0, 0));
+        // One row at a time, and around the ends, everything is as it was.
+        for count in 1..40 {
+            for row in 0..count {
+                for way in [Way::Up, Way::Down] {
+                    assert_eq!(paged(row, viper(row, way, count), count, FEW), viper(row, way, count));
+                }
+                assert_eq!(paged(row, viper(row, Way::PageDown, count), count, ROWS), viper(row, Way::PageDown, count), "ten rows are as VIper's");
+            }
+        }
+    }
+
+    #[test]
+    fn the_way_is_told_from_where_the_menu_went() {
+        for count in 3..60 {
+            for row in 0..count {
+                for w in [Way::Up, Way::Down] {
+                    assert_eq!(way(row, viper(row, w, count), count, false), w, "{w:?} from {row} of {count}");
+                }
+                for w in [Way::PageUp, Way::PageDown] {
+                    let told = way(row, viper(row, w, count), count, true);
+                    // At the ends they go nowhere, whichever it was.
+                    assert!(told == w || viper(row, w, count) == row, "{w:?} from {row} of {count}: {told:?}");
+                }
+            }
+        }
+        assert_eq!((way(0, 0, 9, true), way(8, 8, 9, true), way(20, 30, 40, false)), (Way::PageUp, Way::PageDown, Way::PageDown));
+    }
+
+    #[test]
+    fn icons_are_reached_from_every_side() {
+        let go = |from, w, count| moved(from, w, count, CELLS);
+        // Ten of them: four, four and two.
+        assert_eq!((go(1, Way::Down, 10), go(5, Way::Down, 10), go(6, Way::Down, 10), go(9, Way::Down, 10)), (5, 9, 9, 1));
+        assert_eq!((go(5, Way::Up, 10), go(1, Way::Up, 10), go(3, Way::Up, 10), go(8, Way::Up, 10)), (1, 9, 9, 4));
+        assert_eq!((go(0, Way::Left, 10), go(9, Way::Right, 10), go(3, Way::Right, 10), go(4, Way::Left, 10)), (9, 0, 4, 3));
+        assert_eq!((go(3, Way::PageDown, 40), go(39, Way::PageDown, 40), go(20, Way::PageUp, 40), go(3, Way::PageUp, 40)), (19, 39, 4, 0));
+        // One row: up and down stay, left and right go around.
+        assert_eq!((go(1, Way::Up, 3), go(1, Way::Down, 3), go(2, Way::Right, 3), go(0, Way::Down, 1), go(0, Way::Left, 1)), (1, 1, 0, 0, 0));
+        for count in 1..70 {
+            let mut seen = vec![false; count];
+            let mut all = Vec::from([0]);
+            while let Some(at) = all.pop() {
+                if !core::mem::replace(&mut seen[at], true) {
+                    all.extend([Way::Up, Way::Down, Way::Left, Way::Right, Way::PageUp, Way::PageDown].map(|w| go(at, w, count)));
+                }
+            }
+            assert!(seen.iter().all(|s| *s), "{count}");
+        }
+    }
+
+    #[test]
+    fn letters_are_typed_with_a_controller() {
+        let art = include_str!("../ui/Pad.hx");
+        assert!(art.contains(&format!("ROWS = [\"{}\"]", BOARD.join("\", \""))), "the movie draws the same letters");
+        assert_eq!((letter(0), letter(FIRST_LETTER), letter(ERASE), letter(SPACE), letter(SPACE + 2)), ('1', 'G', '<', '_', '_'));
+        let mut seen = [false; SPACE + 1];
+        let mut all = Vec::from([FIRST_LETTER]);
+        while let Some(at) = all.pop() {
+            if !core::mem::replace(&mut seen[at], true) {
+                all.extend([Way::Up, Way::Down, Way::Left, Way::Right].map(|w| on_board(at, w)));
+            }
+        }
+        assert!(seen.iter().all(|s| *s), "every letter can be reached");
+        assert_eq!((on_board(SPACE, Way::Left), on_board(SPACE, Way::Right), on_board(30, Way::Left), on_board(ERASE, Way::Down)), (36, 30, SPACE, SPACE));
+        assert_eq!((on_board(9, Way::Right), on_board(3, Way::Up), on_board(SPACE, Way::Down)), (0, 33, 7));
+        // Every one of them can be told from VIper's rows.
+        for w in [Way::Up, Way::Down] {
+            assert_eq!(way(0, viper(0, w, BOARD_ROWS), BOARD_ROWS, false), w);
         }
     }
 
@@ -1268,31 +1944,45 @@ mod tests {
         let w = from_index();
         let now = Now::default();
         let i = w.pieces.iter().position(|p| p.variants.len() > 1).unwrap() as u32;
-        let page = |screen, search: &str| Open {
-            id: 1,
-            screen,
-            title: String::new(),
-            search: search.to_string(),
-            version: 0,
-            plain: false,
-            entries: pages::entries(w, &now, &screen, search),
-            top: 0,
-        };
-        let home = page(Screen::Tab(Tab::Wardrobe), "");
-        let text = keys(&home, true, home.entries.first(), "", false, false, true);
-        assert_eq!(
-            text,
-            "\u{2191} \u{2193}\tBrowse\t\u{2190} \u{2192}\tSection\tEnter\tOpen\tBackspace\tClose\nTab\tNext body part\tPgUp PgDn\tPage"
-        );
-        let found = page(Screen::Tab(Tab::Wardrobe), &format!("{:08x}", w.pieces[i as usize].hash));
-        let text = keys(&found, true, found.entries.first(), "style", true, true, false);
-        assert_eq!(text, "\u{2191} \u{2193}\tBrowse\t\u{2190} \u{2192}\tStyle\tEnter\tTake off\tBackspace\tErase\nDelete\tTake off");
-        for screen in [Screen::Tab(Tab::Settings), Screen::Tab(Tab::Characters), Screen::SkinTones, Screen::Failed("x")] {
-            let p = page(screen, "");
-            for e in &p.entries {
-                assert!(keys(&p, true, Some(e), "style", true, true, true).split(['\t', '\n']).count() <= 16, "no more than 8 keys");
-            }
+        let home = pages::entries(w, &now, &Screen::Tab(Tab::Wardrobe), "");
+        let found = pages::entries(w, &now, &Screen::Tab(Tab::Wardrobe), &format!("{:08x}", w.pieces[i as usize].hash));
+        let (keyboard, xbox) = (Names { pad: false, sony: false }, Names { pad: true, sony: false });
+        let of = |names, light| Keys { names, icons: true, is_first: true, typed: false, light, word: "", is_on: false, off: false, camera: true, board: false };
+        const ALL: &str = "\u{2190} \u{2191} \u{2193} \u{2192}";
+        const SIDES: &str = "\u{2190} \u{2192}";
+        assert_eq!(keys(&of(keyboard, home.first())), format!("{ALL}\tBrowse\tEnter\tOpen\tBackspace\tClose\nCtrl {SIDES}\tTabs\tTab\tNext body part"));
+        assert_eq!(keys(&of(xbox, home.first())), "~xD\tBrowse\t~xA\tOpen\t~xB\tClose\n~xLB ~xRB\tTabs\t~xR3\tNext part");
+        let piece = Keys { is_first: false, typed: true, word: "style", is_on: true, off: true, ..of(keyboard, found.first()) };
+        assert_eq!(keys(&piece), format!("{ALL}\tBrowse\tEnter\tTake off\tBackspace\tErase\nShift {SIDES}\tStyle\tTab\tNext body part\tDelete\tTake off"));
+        let sony = Names { pad: true, sony: true };
+        assert_eq!(keys(&Keys { names: sony, ..piece }), "~pD\tBrowse\t~pA\tTake off\t~pB\tBack\n~pLT ~pRT\tStyle\t~pR3\tNext part\t~pX\tTake off");
+        assert_eq!(keys(&Keys { board: true, ..of(sony, None) }), "~pD\tLetters\t~pA\tType\t~pB\tDone\n~pX\tErase\t~pY\tSpace");
+        for e in &pages::entries(w, &now, &Screen::Tab(Tab::Settings), "") {
+            let text = keys(&Keys { icons: false, word: side_word(&e.act), camera: false, ..of(keyboard, Some(e)) });
+            let can_turn = matches!(e.kind, Kind::Switch(_) | Kind::Choice | Kind::Slider);
+            assert_eq!(text.contains(&format!("\t{SIDES}\t")), can_turn, "{}: {text}", e.label);
+            assert!(text.split(['\t', '\n']).count() <= 16, "no more than 8 keys");
         }
+    }
+
+    #[test]
+    fn the_buttons_have_the_names_of_what_is_used() {
+        let name = |chosen, used| Names::of(chosen, used).pick("Enter", "A");
+        assert_eq!((name(Buttons::Automatic, Device::Keyboard), name(Buttons::Automatic, Device::Xbox)), ("Enter".into(), "~xA".into()));
+        assert_eq!((name(Buttons::Automatic, Device::PlayStation), name(Buttons::Keyboard, Device::Xbox)), ("~pA".into(), "Enter".into()));
+        assert_eq!((name(Buttons::Xbox, Device::Keyboard), name(Buttons::PlayStation, Device::Xbox)), ("~xA".into(), "~pA".into()));
+        assert_eq!(Names::of(Buttons::Xbox, Device::Keyboard).menu_key("F3"), "View + \u{2193}");
+        // The movie knows all of them.
+        let art = include_str!("../ui/Pad.hx");
+        for button in ["LB", "RB", "LT", "RT", "R3", "D"] {
+            assert!(art.contains(&format!("\"{button}\"")), "{button}");
+        }
+    }
+
+    #[test]
+    fn an_icon_says_what_a_row_says_at_its_end() {
+        assert_eq!((joined("", "b"), joined("a", ""), joined("a", "b")), ("b".into(), "a".into(), "a \u{2022} b".into()));
+        assert!(joined(&"a".repeat(100), &"b".repeat(100)).chars().count() <= pages::TEXT_MAX + 1);
     }
 
     #[test]

@@ -1,120 +1,79 @@
+import flash.display.Bitmap;
 import flash.display.GradientType;
-import flash.display.Graphics;
 import flash.display.Shape;
 import flash.display.Sprite;
 import flash.geom.Matrix;
-import flash.text.TextField;
-import flash.text.TextFormatAlign;
 import Art;
-import Panel;
-import Rows;
+import Glass;
 
 /**
- * The name of the mod. When the menu opens its emblem springs up and the name writes itself; now and
- * then light runs along the letters. Everything is drawn once: what moves is only shown, faded and turned.
+ * The name of the mod in letters of liquid glass. When the menu opens the emblem springs up and the letters come up
+ * one after another like bubbles; now and then light runs along them. Everything is a picture or drawn once: what
+ * moves is only shown, faded, moved and made larger.
  */
 class Title extends Sprite {
-	static inline var WORD = "FASHION";
-	/** Where the handwriting begins, and how wide its line is. */
-	static inline var AT = 58.0;
-	static inline var THICK = 3.9;
 	/** When what happens, in frames. */
-	static inline var WRITE = 5;
-	static inline var WRITTEN = 32;
-	static inline var CAPS = 25;
-	static inline var LIGHT = 50;
-	static inline var AGAIN = 290;
+	static inline var RISE = 5;
+	static inline var EACH = 1.5;
+	static inline var LONG = 17;
+	static inline var LIGHT = 52;
+	static inline var AGAIN = 330;
+	/** From one word to the other. */
+	static inline var BETWEEN = 12.0;
 
 	var emblem:Emblem;
-	var ink:Array<Shape> = [];
-	var gleam:Array<Shape> = [];
-	var dot:Shape;
-	var caps:Array<TextField> = [];
-	var chip:Shape;
-	var key:TextField;
-	var shown = 0;
+	var letters:Array<Sprite> = [];
+	var gleam:Array<Bitmap> = [];
+	/** The line each of them stands on. */
+	var feet:Array<Float> = [];
+	var size = 1.0;
 	var clock = 0;
 
 	public function new() {
 		super();
-		emblem = new Emblem();
-		emblem.x = 25;
-		emblem.y = 30;
+		// Its two words are equally long and stand below each other, with the emblem on their left.
+		var tile = Fit.emblem, half = Glass.LETTERS >> 1, second = Glass.SPOTS[2 * half] - Glass.SPOTS[0];
+		var words = Glass.WIDE - second;
+		size = (tile - BETWEEN) / 2 / Glass.HIGH;
+		var left = (Fit.row - tile - 20 - words * size) / 2;
+		emblem = new Emblem(tile / Glass.TILE);
+		emblem.x = left + tile / 2;
+		emblem.y = tile / 2;
 		addChild(emblem);
-		var word = new Sprite();
-		word.x = AT;
-		addChild(word);
-		for (way in Logo.WAY) ink.push(piece(word, way, THICK / 2, true));
-		dot = new Shape();
-		dot.x = Logo.DOT_X;
-		dot.y = Logo.DOT_Y;
-		Paint.dot(dot.graphics, 0, 0, THICK * 0.66, Paint.VIOLET);
-		word.addChild(dot);
-		for (way in Logo.WAY) gleam.push(piece(word, way, THICK / 2 - 0.5, false));
-		letters();
-		chip = new Shape();
-		addChild(chip);
-		key = Txt.strong(this, 13, TextFormatAlign.CENTER);
+		left += tile + 20;
+		for (i in 0...Glass.LETTERS) if (i < half) letter(i, left, Glass.HIGH * size) else letter(i, left - second * size, tile);
 	}
 
-	/** A piece of the line, in the colors of the mod or in white. */
-	static function piece(on:Sprite, way:Array<Float>, r:Float, ink:Bool):Shape {
-		var s = new Shape(), g = s.graphics;
-		if (ink) Paint.dawnFill(g, 0, 10, Logo.RIGHT, 40) else g.beginFill(0xFFFFFF, 1);
-		stroke(g, way, r);
-		on.addChild(s);
-		return s;
+	/** A letter, held at the middle of its foot. */
+	function letter(i:Int, left:Float, foot:Float) {
+		var s = new Sprite(), shade = Glass.get("shade" + i);
+		var wide = shade.width / Glass.DENSE;
+		s.x = left + (Glass.SPOTS[2 * i] + wide / 2) * size;
+		s.y = foot;
+		feet.push(foot);
+		addChild(s);
+		layer(s, "shade" + i, i, wide, 1);
+		if (!Paint.clear) layer(s, "tint" + i, i, wide, 0.80);
+		layer(s, "light" + i, i, wide, 1);
+		gleam.push(layer(s, "light" + i, i, wide, 0));
+		letters.push(s);
 	}
 
-	/** Around a line of points, with round ends. */
-	static function stroke(g:Graphics, p:Array<Float>, r:Float) {
-		var n = Std.int(p.length / 2), first = true;
-		for (side in 0...2) {
-			for (k in 0...n) {
-				var i = side == 0 ? k : n - 1 - k;
-				var a = i > 0 ? i - 1 : 0, b = i < n - 1 ? i + 1 : n - 1;
-				var dx = p[b * 2] - p[a * 2], dy = p[b * 2 + 1] - p[a * 2 + 1], d = Math.sqrt(dx * dx + dy * dy);
-				if (side == 1) d = -d;
-				dx *= r / d;
-				dy *= r / d;
-				if (first) g.moveTo(p[i * 2] + dy, p[i * 2 + 1] - dx) else g.lineTo(p[i * 2] + dy, p[i * 2 + 1] - dx);
-				first = false;
-				if (k == n - 1) cap(g, p[i * 2], p[i * 2 + 1], dx, dy);
-			}
-		}
-		g.endFill();
-	}
-
-	/** Half a circle around the end of a line that goes along `dx, dy`. */
-	static function cap(g:Graphics, x:Float, y:Float, dx:Float, dy:Float) {
-		var along = [0.5, 0.866, 1.0, 0.866, 0.5, 0.0], beside = [0.866, 0.5, 0.0, -0.5, -0.866, -1.0];
-		for (i in 0...6) g.lineTo(x + dx * along[i] + dy * beside[i], y + dy * along[i] - dx * beside[i]);
-	}
-
-	function letters() {
-		var x = AT + Logo.RIGHT + 9;
-		for (i in 0...WORD.length) {
-			var t = Txt.strong(this, 17, TextFormatAlign.LEFT);
-			Txt.put(t, x, 0, 40, WORD.charAt(i), Paint.TEXT);
-			x += t.textWidth + 3.4;
-			caps.push(t);
-		}
-	}
-
-	/** The key that opens and closes the menu. */
-	public function press(name:String) {
-		var w = 40.0;
-		if (name.length > 3) w += (name.length - 3) * 9;
-		chip.graphics.clear();
-		if (name != "") Hints.cap(chip.graphics, RowView.W - w, 14, w, 30);
-		Txt.put(key, RowView.W - w, 19, w, name, Paint.TEXT);
+	static function layer(on:Sprite, name:String, i:Int, wide:Float, much:Float):Bitmap {
+		var b = new Bitmap(Glass.get(name));
+		b.smoothing = true;
+		b.scaleX = b.scaleY = 1 / Glass.DENSE;
+		b.x = -wide / 2;
+		b.y = Glass.SPOTS[2 * i + 1] - Glass.HIGH;
+		b.alpha = much;
+		on.addChild(b);
+		return b;
 	}
 
 	/** Everything from the beginning. */
 	public function begin() {
-		clock = shown = 0;
-		for (s in ink) s.visible = false;
-		for (s in gleam) s.visible = false;
+		clock = 0;
+		for (b in gleam) b.alpha = 0;
 		step();
 	}
 
@@ -122,72 +81,71 @@ class Title extends Sprite {
 		clock++;
 		if (clock >= LIGHT + AGAIN) clock = LIGHT;
 		emblem.step(clock);
-		if (clock <= WRITTEN) write();
-		var t = (clock - WRITTEN + 4) / 9;
-		dot.visible = t > 0;
-		dot.scaleX = dot.scaleY = t <= 0 ? 0.1 : (t >= 1 ? 1 : 1 + 0.45 * Math.sin(t * 3.1416) - (1 - t) * 0.6);
-		if (clock <= CAPS + 30) rise();
-		if (clock >= LIGHT && clock < LIGHT + 40) shine((clock - LIGHT) / 39);
+		if (clock <= RISE + EACH * letters.length + LONG + 1) for (i in 0...letters.length) rise(letters[i], feet[i], (clock - RISE - i * EACH) / LONG);
+		if (clock >= LIGHT && clock < LIGHT + 46) shine((clock - LIGHT) / 45);
 	}
 
-	/** As much of the line as the pen has written by now. */
-	function write() {
-		var t = Math.max(0, (clock - WRITE) / (WRITTEN - WRITE));
-		var n = Std.int(ink.length * t * (1.5 - 0.5 * t) + 0.5);
-		while (shown < n && shown < ink.length) ink[shown++].visible = true;
+	/** A letter `t` (0 to 1) of the way up. It goes a little too far, and comes back. */
+	function rise(s:Sprite, foot:Float, t:Float) {
+		if (t < 0) t = 0;
+		if (t > 1) t = 1;
+		var rest = Math.exp(-5.2 * t) * Math.cos(7.2 * t) * (1 - t);
+		s.alpha = Math.min(1, t * 3.4);
+		s.y = foot + 22 * rest;
+		s.scaleX = size * (1 - 0.34 * rest);
+		s.scaleY = size * (1 - 0.52 * rest);
 	}
 
-	/** The capitals come up one after another. */
-	function rise() {
-		for (i in 0...caps.length) {
-			var t = Math.min(1, Math.max(0, (clock - CAPS - i * 2) / 10)), rest = (1 - t) * (1 - t);
-			caps[i].alpha = 1 - rest;
-			caps[i].y = 34.5 + rest * 12;
-		}
-	}
-
-	/** Light on the line, `t` (0 to 1) of the way along it. */
+	/** Light on the letters, `t` (0 to 1) of the way along them. */
 	function shine(t:Float) {
-		var at = t * (gleam.length + 28) - 14;
+		var at = t * (gleam.length + 7) - 3.5;
 		for (i in 0...gleam.length) {
-			var a = 1 - Math.abs(i - at) / 13;
-			gleam[i].visible = a > 0 && t < 1;
-			if (a > 0) gleam[i].alpha = a * a * 0.9;
+			var a = 1 - Math.abs(i - at) / 3.2;
+			gleam[i].alpha = a > 0 && t < 1 ? a * a * (3 - 2 * a) * 0.95 : 0;
 		}
 	}
 }
 
-/** A hanger on a tile like the icon of an app. It swings on its hook. */
+/** A hanger on a tile of glass like the icon of an app. It swings on its hook. */
 class Emblem extends Sprite {
-	static inline var SIZE = 46.0;
-
 	var hanger:Shape;
+	var size:Float;
 
-	public function new() {
+	public function new(size:Float) {
 		super();
-		var tile = new Shape(), g = tile.graphics, h = SIZE / 2, m = new Matrix();
-		addChild(tile);
-		Paint.box(g, -h - 1, -h + 2, SIZE + 2, SIZE + 1, 14, 0x000000, 0.25);
-		m.createGradientBox(SIZE, SIZE, 0.7854, -h, -h);
-		g.beginGradientFill(GradientType.LINEAR, [0xFF6DB6, 0xA66BFF, 0x3FA6FF], [1, 1, 1], [24, 128, 232], m);
-		Paint.shape(g, -h, -h, SIZE, SIZE, 13);
-		Paint.blend(g, -h, -h, SIZE, SIZE, 13, 0xFFFFFF, 0.26, 0xFFFFFF, 0, true);
-		Paint.rim(g, -h + 1, -h + 1, SIZE - 2, SIZE - 2, 12, 2.5, 0.22, 0.03, 0.12);
-		Paint.rim(g, -h, -h, SIZE, SIZE, 13, 1.1, 0.95, 0.28, 0.5);
+		this.size = size;
+		var h = Glass.TILE / 2;
+		picture("tileshade", h);
+		if (!Paint.clear) {
+			var s = new Shape(), m = new Matrix();
+			m.createGradientBox(2 * h, 2 * h, 0.7854, -h, -h);
+			s.graphics.beginGradientFill(GradientType.LINEAR, [0xFF4FA4, 0x8E57FF, 0x2F97FF], [0.92, 0.90, 0.92], [24, 128, 232], m);
+			Paint.shape(s.graphics, -h, -h, 2 * h, 2 * h, 19);
+			addChild(s);
+		}
+		picture("tilelight", h);
 		hanger = new Shape();
-		hanger.y = -13;
+		hanger.y = -24;
 		addChild(hanger);
-		Art.draw(hanger.graphics, "emblem", -16, -4, 32, [0xFFFFFF, 0xF3ECFF, 0, 0, 0, 0x2A0F55]);
+		Art.draw(hanger.graphics, "emblem", -29, -6, 58, [0xFFFFFF, Paint.clear ? 0xF4F4F8 : 0xF3ECFF, 0, 0, 0, Paint.clear ? 0x15161C : 0x2A0F55]);
+	}
+
+	function picture(name:String, h:Float) {
+		var b = new Bitmap(Glass.get(name));
+		b.smoothing = true;
+		b.scaleX = b.scaleY = 1 / Glass.DENSE;
+		b.x = b.y = -h - Glass.PAD;
+		addChild(b);
 	}
 
 	/** `clock`: frames since the menu opened. */
 	public function step(clock:Int) {
 		var t = Math.min(1, clock / 14), away = (1 - t) * (1 - t);
-		scaleX = scaleY = t >= 1 ? 1 : 1 - away * 0.55 + Math.sin(t * 3.1416) * 0.10;
+		scaleX = scaleY = size * (t >= 1 ? 1 : 1 - away * 0.55 + Math.sin(t * 3.1416) * 0.10);
 		alpha = Math.min(1, clock / 5);
 		// It hangs still in the end; when light runs over the name it moves a little.
-		var wide = clock < 50 ? 30.0 * Math.exp(-clock * 0.055) : 9.0 * Math.exp(-(clock - 50) * 0.045);
-		var turn = clock < 50 ? clock * 0.27 : (clock - 50) * 0.21 + 1.5708;
+		var wide = clock < 52 ? 26.0 * Math.exp(-clock * 0.055) : 7.0 * Math.exp(-(clock - 52) * 0.045);
+		var turn = clock < 52 ? clock * 0.27 : (clock - 52) * 0.21 + 1.5708;
 		hanger.rotation = wide < 0.15 ? 0 : wide * Math.cos(turn);
 	}
 }

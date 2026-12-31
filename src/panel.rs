@@ -7,16 +7,21 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::icons::Icon;
+use crate::settings::Size;
 use viper::{Error, Game, Movie, MovieArg, Result};
 
 static MOVIE: &[u8] = include_bytes!("wardrobe.gfx");
 
-/// How many rows the screen has room for.
-pub const ROWS: usize = 11;
+/// How many rows a page of settings has room for, how many icons any other page, and how many of those are side by side.
+pub const ROWS: usize = 10;
+pub const CELLS: usize = 16;
+pub const COLUMNS: usize = 4;
+/// How many letters are side by side on the board for typing with a controller.
+pub const LETTERS: usize = 10;
 /// How long the movie may take to run its first frame before the menu does without it.
 const LOAD_MS: u64 = 4_000;
 /// What the screen can do without: if the movie can't do one of these, the rest of it stays.
-const EXTRAS: [&str; 4] = ["root.wf_key", "root.wf_view", "root.wf_foot", "root.wf_card"];
+const EXTRAS: [&str; 6] = ["root.wf_look", "root.wf_key", "root.wf_view", "root.wf_foot", "root.wf_card", "root.wf_board"];
 
 /// The top of the panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,7 +32,7 @@ pub struct Head {
     /// "14 / 248".
     pub count: String,
     pub search: String,
-    /// What the empty search field says; "" for a page without one.
+    /// What the empty search field says, and behind a tab the key for it; "" for a page without one.
     pub hint: String,
 }
 
@@ -65,6 +70,19 @@ pub enum Mark {
     /// It is worn.
     On,
     Loading,
+    /// How many there are, on the corner of the icon.
+    Number(u32),
+}
+
+impl Mark {
+    fn sign(self) -> String {
+        match self {
+            Mark::None => "0".into(),
+            Mark::On => "1".into(),
+            Mark::Loading => "2".into(),
+            Mark::Number(n) => format!("n{n}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,13 +93,17 @@ pub struct Line {
     pub label: String,
     pub detail: String,
     pub mark: Mark,
+    /// Where the movie finds its photo; "" shows the icon.
+    pub photo: String,
 }
 
 /// The rows on the screen.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct List {
-    /// At most [`ROWS`].
+    /// At most [`ROWS`], or [`CELLS`] if they are icons.
     pub lines: Vec<Line>,
+    /// Icons side by side instead of rows.
+    pub icons: bool,
     /// The highlighted one of `lines`.
     pub selected: usize,
     /// How many rows come before them, and how many there are in all.
@@ -119,6 +141,8 @@ pub struct Card {
     pub title: String,
     pub place: String,
     pub icon: Icon,
+    /// Where the movie finds its photo; "" shows the icon.
+    pub photo: String,
     /// The letter of a color for each style, if colors are what they differ in.
     pub tints: String,
     pub style: String,
@@ -128,6 +152,16 @@ pub struct Card {
     pub fit: String,
     pub tone: Tone,
     pub state: State,
+}
+
+/// How the menu looks: clear glass or in color, whether its background moves, how big it is, and how clear (−100) or
+/// dark (100) its glass is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub clear: bool,
+    pub moving: bool,
+    pub size: Size,
+    pub glass: i32,
 }
 
 /// Everything on the screen.
@@ -144,6 +178,9 @@ pub struct Shown {
     pub how: String,
     /// What closes the menu, for beside its name.
     pub key: String,
+    pub look: Look,
+    /// Which letter is chosen on the board, if there is one.
+    pub board: Option<usize>,
 }
 
 #[derive(Default)]
@@ -181,13 +218,13 @@ fn field(text: &str) -> String {
 
 fn lines(list: &List) -> String {
     let mut out = String::new();
-    for (i, l) in list.lines.iter().take(ROWS).enumerate() {
+    for (i, l) in list.lines.iter().take(if list.icons { CELLS } else { ROWS }).enumerate() {
         if i > 0 {
             out.push('\n');
         }
         let icon = l.icon.key();
         let (label, detail) = (field(&l.label), field(&l.detail));
-        out += &format!("{}\t{icon}\t{label}\t{detail}\t{}", l.kind.letter(), l.mark as u8);
+        out += &format!("{}\t{icon}\t{label}\t{detail}\t{}\t{}", l.kind.letter(), l.mark.sign(), l.photo);
     }
     out
 }
@@ -273,10 +310,16 @@ impl Panel {
             call(g, movie, lost, "root.wf_size", &[Num(size.0.into()), Num(size.1.into())])?;
             self.size = size;
         }
+        let old = self.sent.take().unwrap_or_default();
+        // In another look the movie starts from nothing, so it needs all of it again.
+        let (shown, first) = (!first, first || old.look != new.look);
         if first {
+            let l = new.look;
+            call(g, movie, lost, "root.wf_look", &[Int(l.clear.into()), Int(l.moving.into()), Int(l.size as i32), Int(l.glass)])?;
+        }
+        if !shown {
             call(g, movie, lost, "root.wf_show", &[Int(1)])?;
         }
-        let old = self.sent.take().unwrap_or_default();
         if first || old.key != new.key {
             call(g, movie, lost, "root.wf_key", &[Str(&new.key)])?;
         }
@@ -287,10 +330,14 @@ impl Panel {
             let h = &new.head;
             call(g, movie, lost, "root.wf_head", &[Int(h.tab as i32), Str(&h.path), Str(&h.count), Str(&h.search), Str(&h.hint)])?;
         }
-        if first || old.list != new.list {
+        // Before the rows: the letters take the place of some.
+        if first || old.board != new.board {
+            call(g, movie, lost, "root.wf_board", &[Int(new.board.map_or(-1, |at| at as i32))])?;
+        }
+        if first || old.list != new.list || old.board.is_some() != new.board.is_some() {
             let l = &new.list;
             let n = |v: usize| Int(v as i32);
-            call(g, movie, lost, "root.wf_rows", &[Str(&lines(l)), n(l.selected), n(l.top), n(l.count), Int(l.page as i32), Int(0)])?;
+            call(g, movie, lost, "root.wf_rows", &[Str(&lines(l)), n(l.selected), n(l.top), n(l.count), Int(l.page as i32), Int(l.icons.into())])?;
         }
         if first || old.about != new.about || old.keys != new.keys {
             call(g, movie, lost, "root.wf_foot", &[Str(&new.about), Str(&new.keys)])?;
@@ -304,7 +351,7 @@ impl Panel {
                 "root.wf_card",
                 &[
                     Str(&c.title),
-                    Str(&format!("{}\t{}\t{}", field(&c.place), c.icon.key(), c.tints)),
+                    Str(&format!("{}\t{}\t{}\t{}", field(&c.place), c.icon.key(), c.tints, c.photo)),
                     Str(&c.style),
                     Int(c.at as i32),
                     Int(c.of as i32),
@@ -358,14 +405,19 @@ mod tests {
 
     #[test]
     fn rows_are_sent_one_per_line() {
-        let line = |kind, icon, label: &str, mark| Line { kind, icon, label: label.into(), detail: "x".into(), mark };
+        let line = |kind, icon, label: &str, mark| Line { kind, icon, label: label.into(), detail: "x".into(), mark, photo: String::new() };
         let (tee, none) = (Icon::Art("tee", 0), Icon::None);
         let list = List {
             lines: Vec::from([line(Kind::Page, tee, "Tops", Mark::On), line(Kind::Switch(true), none, "a\tb\nc", Mark::Loading)]),
             ..Default::default()
         };
-        assert_eq!(lines(&list), "s\ttee:0\tTops\tx\t1\n1\t\ta b c\tx\t2");
-        assert_eq!(lines(&List { lines: vec![line(Kind::Message, none, "-", Mark::None); 20], ..list }).lines().count(), ROWS);
+        assert_eq!(lines(&list), "s\ttee:0\tTops\tx\t1\t\n1\t\ta b c\tx\t2\t");
+        let photo = Line { photo: "img://1/-2".into(), ..line(Kind::Action, tee, "Tee", Mark::None) };
+        assert_eq!(lines(&List { lines: vec![photo], icons: true, ..list.clone() }), "a\ttee:0\tTee\tx\t0\timg://1/-2");
+        let long = List { lines: vec![line(Kind::Message, none, "-", Mark::Number(5)); 20], ..list };
+        assert_eq!(lines(&long).lines().count(), ROWS);
+        assert_eq!(lines(&List { icons: true, ..long.clone() }).lines().count(), CELLS);
+        assert!(lines(&long).starts_with("m\t\t-\tx\tn5\t\n"));
     }
 
     /// One that isn't declared stops the movie while it starts, and everything after it is missing.
@@ -377,7 +429,7 @@ mod tests {
             text.match_indices(start).map(|(at, _)| &text[at + start.len()..]).map(|s| &s[..end(s)]).filter(|s| !s.is_empty()).collect()
         };
         let (called, made) = (names(include_str!("panel.rs"), "\"root.wf_"), names(set, "root.wf_"));
-        assert_eq!(made.len(), 8);
+        assert_eq!(made.len(), 10);
         for name in called.iter().chain(&made) {
             assert!(declared.contains(&format!("\"wf_{name}\"")), "{name} isn't in WardrobeBuild.hx");
             assert!(set.contains(&format!("root.wf_{name} = m.wf_{name};")), "{name} isn't set in Wardrobe.hx");

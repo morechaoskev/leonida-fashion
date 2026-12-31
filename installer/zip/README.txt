@@ -1,4 +1,4 @@
-LEONIDA FASHION 0.9.0
+LEONIDA FASHION 0.9.6
 
 Press F3 in the game: every piece of clothing, hairstyle, tattoo, jewelry and hat,
 other people's looks for Jason and Lucia, and your own saved outfits.

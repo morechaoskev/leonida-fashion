@@ -11,6 +11,7 @@ import json
 import re
 import sys
 
+import pathops
 from fontTools import subset
 from fontTools.pens.basePen import decomposeQuadraticSegment
 from fontTools.pens.recordingPen import DecomposingRecordingPen
@@ -27,6 +28,8 @@ ICONS = {
 
 # How far lines reach above and below the letters' foot, in sizes. The screen was laid out with these.
 ABOVE, BELOW = 1.066, 0.3
+# How much fatter than a letter its shadow is on every side, in sizes.
+SHADE = 0.055
 
 
 def static(path, where, out, name, chars):
@@ -100,6 +103,31 @@ def curve(pen, at, off, to):
     return to
 
 
+def shade(path, out, name):
+    """The same letters, as far apart, but fatter all around: what lies under them as a soft shadow."""
+    font = TTFont(path)
+    glyphs, glyf, wide = font.getGlyphSet(), font["glyf"], 2 * SHADE * font["head"].unitsPerEm
+    for key in list(glyf.keys()):
+        letter = pathops.Path()
+        glyphs[key].draw(letter.getPen(glyphSet=glyphs))
+        if not len(list(letter.contours)):
+            continue
+        fat = pathops.Path(letter)
+        fat.stroke(wide, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+        fat.convertConicsToQuads()
+        both = pathops.op(letter, fat, pathops.PathOp.UNION, fix_winding=True, keep_starting_points=False)
+        pen = TTGlyphPen(None)
+        both.draw(pen)
+        glyf[key] = pen.glyph()
+    redraw(font)
+    for key in glyf.keys():
+        glyf[key].recalcBounds(glyf)
+        font["hmtx"][key] = (font["hmtx"][key][0], glyf[key].xMin)
+    rename(font, name)
+    font.save(out)
+    print(out, len(font.getBestCmap()), "characters")
+
+
 def icons(folder, out):
     path = glob.glob(f"{folder}/bold/*.ttf")[0]
     css = open(f"{folder}/bold/style.css", encoding="utf-8").read()
@@ -132,6 +160,8 @@ def main():
     rest = ranges(("\u01a0", "\u01b0"), ("\u0218", "\u021b"), ("\u0384", "\u03ce"), ("\u0400", "\u045f"), ("\u0490", "\u0491"), ("\u1ea0", "\u1ef9"), ("\u2190", "\u2193"))
     static(inter, {"opsz": 18, "wght": 500}, "Text.ttf", "Wardrobe Text", latin + rest)
     static(inter, {"opsz": 26, "wght": 660}, "Bold.ttf", "Wardrobe Bold", latin + rest)
+    shade("Text.ttf", "TextShade.ttf", "Wardrobe Text Shade")
+    shade("Bold.ttf", "BoldShade.ttf", "Wardrobe Bold Shade")
     icons(phosphor, "Icons.ttf")
 
 
